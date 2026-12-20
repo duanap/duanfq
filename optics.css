@@ -1,0 +1,93 @@
+/* A thin, directional meniscus around a soft diffuse core. */
+:root{
+ --beam:255,255,255;--rim-dim:rgba(95,157,145,.07);
+ --prism:rgba(160,220,206,.17);--rebound:rgba(250,255,236,.68);
+ --trace:rgba(255,255,255,.68);--corner:rgba(255,255,255,.97);
+ --fog:#e5f3eb;--air:#e4f3f6;--meadow:#deeead;
+ --roll:0deg;--gx:12%;--gy:8%;
+}
+:root.dark{
+ --beam:195,245,239;--rim-dim:rgba(4,38,47,.05);
+ --prism:rgba(110,211,201,.115);--rebound:rgba(204,239,219,.28);
+ --trace:rgba(209,251,243,.24);--corner:rgba(229,255,248,.62);
+ --fog:#163b3d;--air:#133a47;--meadow:#2e5741;
+ --shine:#d7fff535;--thin:#a9ffee09;
+}
+.glass:not(dialog){
+ --opacity:.392;--blur:18px;
+ border-color:transparent;
+ background:linear-gradient(145deg,rgba(var(--beam),.095),transparent 34% 82%,rgba(var(--beam),.064)),rgba(var(--veil),var(--opacity));
+ background-clip:padding-box;
+ box-shadow:inset 1px 1.4px 2px var(--trace),inset -1px -1px 1.5px var(--bounce),inset 0 -4px 9px var(--thin),0 2px 3px #36665006,var(--float)
+}
+:root.dark .glass:not(dialog){--opacity:.29}
+.glass:not(dialog):not(.banner):before{
+ background:radial-gradient(ellipse 22% 15% at 8% -2%,var(--thin),transparent),linear-gradient(120deg,var(--thin),transparent 24% 89%,var(--thin));
+}
+.glass:not(dialog):after,.liquid-rim{
+ content:"";display:block;position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;
+ padding:1.35px;
+ background:radial-gradient(ellipse 26% 42% at var(--gx) var(--gy),var(--corner),transparent 85%),
+ conic-gradient(from var(--roll),var(--trace),var(--rim-dim) 15%,var(--rebound) 20%,var(--rim-dim) 31%,var(--trace) 39%,var(--rebound) 45%,var(--thin) 56%,var(--rim-dim) 66%,var(--trace) 76%,var(--corner) 87%,var(--trace));
+ -webkit-mask:linear-gradient(black 0 0) content-box,linear-gradient(black 0 0);
+ -webkit-mask-composite:xor;mask-composite:exclude
+}
+.liquid-rim{
+ z-index:1;padding:var(--depth,6px);overflow:hidden;
+ background:linear-gradient(135deg,var(--prism),transparent 30% 65%,var(--thin));
+ box-shadow:inset 2px 2px 3px var(--trace),inset -2px -1px 4px var(--prism),inset 1px -1px 3px var(--thin);
+ backdrop-filter:blur(1.75px) saturate(138%);
+ -webkit-backdrop-filter:blur(1.75px) saturate(138%)
+}
+.glass:not(dialog)>.liquid-rim{opacity:.75}
+.hero{position:relative;isolation:isolate}
+.vista{position:absolute;inset:0;border-radius:inherit;overflow:hidden;pointer-events:none}
+.vista #land{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 78%;transform:none}
+.vista:after{content:"";position:absolute;inset:0;z-index:1;border-radius:inherit;box-shadow:inset 0 0 11px var(--trace),inset 0 -4px 14px var(--thin);background:linear-gradient(120deg,var(--thin),transparent 34% 85%,var(--thin))}
+.hero .glass.banner{background:linear-gradient(172deg,var(--air),var(--fog) 67%,var(--meadow));box-shadow:0 8px 20px -10px #31584138,var(--lit);backdrop-filter:none;-webkit-backdrop-filter:none}
+.hero .glass.banner:after{padding:1.8px}
+.banner .sprig{z-index:1}
+.hero .aura{position:absolute;z-index:-1;pointer-events:none;right:0;width:62%;height:116%;top:-8%;object-fit:cover;opacity:.28;filter:blur(36px) saturate(1.13);border-radius:28%}
+.dark .hero .aura{opacity:.23}
+#dots button:after{background:#fff9;box-shadow:0 0 0 4px #ffffff34,0 1px 4px #255c4c50}
+#dots .on:after{background:var(--lime);outline:2px solid white}
+#dots button{border-radius:50%;width:26px}
+#dots{bottom:8%}
+header .tools button,.out,.controls #play,nav button[aria-current]{
+ box-shadow:inset 1px 1px 2px var(--corner),inset -1px -1px 2px var(--bounce),0 4px 13px var(--shade);
+}
+@media(min-width:1024px) and (min-height:501px){
+ .vista #land{mask-image:linear-gradient(94deg,#0006,#000d 16%,black 39% 90%,#000e)}
+ .banner .vista .sprig{width:49%;left:-8%;top:-16%;opacity:.9}
+ header.glass:not(dialog){--blur:24px;--opacity:.32}
+ .intro{position:relative;z-index:1}
+}
+@media(max-width:1023px),(max-height:500px){
+ header.glass:not(dialog){background:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+ .hero .glass.banner{background:linear-gradient(172deg,var(--air),var(--fog) 68%,var(--meadow));box-shadow:var(--lit)}
+ .hero .aura{width:100%;inset:-5% 0;opacity:.27;filter:blur(17px)}
+ .hero{overflow:visible;box-shadow:0 6px 22px -8px #38674d21}
+ .hero .banner:before{display:none}
+ .banner .vista #land{left:auto;right:0;width:66%;height:100%;object-position:40% 86%;mask-image:linear-gradient(101deg,transparent 2%,#0002 12%,#000a 29%,black 45%)}
+ .banner .vista #land[alt*="三花猫"]{object-position:62% 60%}
+ .banner .vista .sprig{width:51%;left:37%;top:-23%;opacity:.93;mask-image:linear-gradient(to right,black 55%,transparent 97%)}
+ .vista:after{background:linear-gradient(100deg,var(--fog) 0%,transparent 55%),radial-gradient(ellipse 46% 18% at 26% 101%,var(--meadow),transparent 95%)}
+ .intro{z-index:4}
+ .intro p{font-size:clamp(12px,2.63vw,15px)}
+ #dots{bottom:0;right:1.3%}
+ #dots button{width:23px}
+ nav{overflow:hidden}
+ nav>.liquid-rim{padding:6px}
+}
+@media(max-width:379px){.banner .vista #land{width:62%}}
+@supports not (mask-composite:exclude){.liquid-rim,.glass:not(dialog):after{display:none}.glass:not(dialog){border-color:var(--edge)}}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.card.glass:not(dialog),.player.glass:not(dialog){--opacity:.9}}
+@media(prefers-reduced-transparency:reduce){.glass.card:not(dialog),.glass.player:not(dialog){--opacity:.94}.liquid-rim,.aura{display:none}}
+/* Refract the background behind content rather than album art or glyphs. */
+.glass:not(dialog)>.liquid-rim,nav>.liquid-rim{z-index:-1;padding:4px;opacity:.56}
+.dark .glass:not(dialog)>.liquid-rim,.dark nav>.liquid-rim{opacity:.37}
+.glass.banner>.liquid-rim{display:none}
+.vista:after{pointer-events:none}
+@media(max-width:600px) and (max-height:860px){.layout{padding-bottom:calc(87px + env(safe-area-inset-bottom))}}
+@media(max-width:365px){.banner .vista .sprig{top:-17%}#dots{right:0;bottom:-3px}}
+@media(prefers-reduced-transparency:reduce){.glass:not(dialog)>.liquid-rim,nav>.liquid-rim{display:none}}

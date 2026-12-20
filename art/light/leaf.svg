@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+<title>duanfq</title>
+<defs><linearGradient id="blade" x1="80%" y1="0%" x2="20%" y2="100%"><stop stop-color="#bce860"/><stop offset="1" stop-color="#388d44"/></linearGradient></defs>
+<path fill="url(#blade)" d="M12 48C3 17 32 15 58 4C55 33 48 57 18 52Q39 31 47 17Q28 38 12 48Z"/>
+<path fill="#388d44" d="M5 58Q14 45 33 33Q19 46 9 60Q6 61 5 58Z"/></svg>
