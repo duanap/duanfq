@@ -1,0 +1,200 @@
+[
+  {
+    "slug": "polytour",
+    "name": "Polytour",
+    "translatedName": "地产物语",
+    "summary": "多人在线大富翁游戏",
+    "category": "游戏开发",
+    "gallery": [
+      "polytour",
+      "scene2",
+      "scene3",
+      "scene4"
+    ],
+    "specs": [
+      "和朋友一起掷骰子、买地，建造自己的城市。",
+      "游戏模式",
+      "个人对抗",
+      "2v2 组队",
+      "游戏地图",
+      "经典",
+      "奇幻",
+      "仙境"
+    ],
+    "changelog": [
+      {
+        "title": "移动端地图优化",
+        "description": "调整城市名和价格的间距，让建筑与地块信息各有自己的位置。"
+      },
+      {
+        "title": "房间与组队体验",
+        "description": "在同一处选择个人对抗或组队，房主可以在开始之前确认房间内的玩家。"
+      },
+      {
+        "title": "地图切换与音效",
+        "description": "把地图选择和棋盘预览放在一起，切换地图时同步显示对应场景。"
+      }
+    ]
+  },
+  {
+    "slug": "hearts",
+    "name": "Hearts",
+    "translatedName": "红心大战",
+    "summary": "经典红桃牌游戏（2.5D）",
+    "category": "游戏开发",
+    "gallery": [
+      "hearts",
+      "cards"
+    ],
+    "specs": [
+      "在绿色牌桌上，尽量避开红桃与黑桃皇后。",
+      "游戏类型",
+      "经典红心大战",
+      "四人牌局",
+      "桌面设计",
+      "手牌区",
+      "出牌区",
+      "红桃状态"
+    ],
+    "changelog": [
+      {
+        "title": "牌桌布局更新",
+        "description": "把出牌区移向视线中心，重新安排横屏时手牌与玩家头像的距离。"
+      },
+      {
+        "title": "手牌选中提示",
+        "description": "选中的牌轻轻抬起，便于确认花色。"
+      },
+      {
+        "title": "红桃状态",
+        "description": "在手机横屏布局补上红桃状态。"
+      }
+    ]
+  },
+  {
+    "slug": "autohidecn",
+    "name": "AutoHideCN",
+    "translatedName": "自动隐藏桌面图标",
+    "summary": "桌面图标自动隐藏工具",
+    "category": "工具",
+    "gallery": [
+      "autohidecn"
+    ],
+    "specs": [
+      "让桌面图标在需要时出现，给壁纸留一点空间。",
+      "适用平台",
+      "Windows",
+      "实现方式",
+      "原生 Win32",
+      "轻量工具"
+    ],
+    "changelog": [
+      {
+        "title": "图标与版本管理",
+        "description": "整理桌面工具图标和版本说明。"
+      },
+      {
+        "title": "安装体验",
+        "description": "检查安装程序与托盘图标的一致性。"
+      },
+      {
+        "title": "项目结构",
+        "description": "整理中文更新记录与预览图。"
+      }
+    ]
+  },
+  {
+    "slug": "mouseside",
+    "name": "MouseSide",
+    "translatedName": "自定义鼠标侧键",
+    "summary": "鼠标侧键快捷操作",
+    "category": "工具",
+    "gallery": [
+      "mouseside"
+    ],
+    "specs": [
+      "把常用操作交给拇指，减少鼠标和键盘之间的切换。",
+      "适用平台",
+      "Windows",
+      "操作方式",
+      "鼠标侧键",
+      "快捷操作"
+    ],
+    "changelog": [
+      {
+        "title": "鼠标侧键图标",
+        "description": "改进按键高亮。"
+      },
+      {
+        "title": "鼠标侧键提示",
+        "description": "调整状态标识与按键的位置。"
+      },
+      {
+        "title": "轻量化界面",
+        "description": "集中显示两颗侧键对应的操作。"
+      }
+    ]
+  },
+  {
+    "slug": "quicksharecn",
+    "name": "QuickShareCN",
+    "translatedName": "轻量文件分享",
+    "summary": "轻量文件分享工具",
+    "category": "工具",
+    "gallery": [
+      "quicksharecn"
+    ],
+    "specs": [
+      "把文件送到另一台设备。",
+      "适用平台",
+      "Windows",
+      "操作方式",
+      "添加文件",
+      "分享"
+    ],
+    "changelog": [
+      {
+        "title": "分享进度",
+        "description": "区分等待分享、上传中和分享完成三种状态。"
+      },
+      {
+        "title": "文件状态",
+        "description": "区别显示等待分享和分享完成。"
+      }
+    ]
+  },
+  {
+    "slug": "portal",
+    "name": "个人主页",
+    "translatedName": "个人主页",
+    "summary": "薄荷色的个人小站",
+    "category": "前端",
+    "gallery": [
+      "pet-wide",
+      "desk"
+    ],
+    "specs": [
+      "记录作品、设计和日常。",
+      "适用设备",
+      "桌面",
+      "手机",
+      "界面",
+      "浅色",
+      "深色"
+    ],
+    "changelog": [
+      {
+        "title": "首页改版",
+        "description": "新增跨项目更新日志，手机首页保留最常用的内容。"
+      },
+      {
+        "title": "边缘光感",
+        "description": "为桌面和手机增加柔和的环境反光。"
+      },
+      {
+        "title": "独立素材",
+        "description": "首页使用草地上熟睡的小狗插画。"
+      }
+    ]
+  }
+]

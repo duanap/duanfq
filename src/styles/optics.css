@@ -91,3 +91,6 @@ header .tools button,.out,.controls #play,nav button[aria-current]{
 @media(max-width:600px) and (max-height:860px){.layout{padding-bottom:calc(87px + env(safe-area-inset-bottom))}}
 @media(max-width:365px){.banner .vista .sprig{top:-17%}#dots{right:0;bottom:-3px}}
 @media(prefers-reduced-transparency:reduce){.glass:not(dialog)>.liquid-rim,nav>.liquid-rim{display:none}}
+
+/* 手机详情的 display: contents 没有盒子；不要给它的空边框定位到整个视口。 */
+@media (max-width:1023px),(max-height:500px){#view .detail > .info:before,#view .detail > .info:after{content:none}}

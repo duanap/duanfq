@@ -1,0 +1,126 @@
+[
+  {
+    "name": "友链",
+    "items": []
+  },
+  {
+    "name": "设计灵感",
+    "items": [
+      {
+        "name": "React Bits",
+        "description": "交互动效与组件",
+        "host": "reactbits.dev"
+      },
+      {
+        "name": "Godly",
+        "description": "网页设计灵感",
+        "host": "godly.website"
+      },
+      {
+        "name": "One Page Love",
+        "description": "单页网站收藏",
+        "host": "onepagelove.com"
+      }
+    ]
+  },
+  {
+    "name": "开发资源",
+    "items": [
+      {
+        "name": "GitHub",
+        "description": "开源项目与协作",
+        "host": "github.com"
+      },
+      {
+        "name": "Astro",
+        "description": "内容站点开发",
+        "host": "astro.build"
+      },
+      {
+        "name": "MDN",
+        "description": "Web 开发文档",
+        "host": "developer.mozilla.org/zh-CN/"
+      }
+    ]
+  },
+  {
+    "name": "独立博客",
+    "items": [
+      {
+        "name": "阮一峰的网络日志",
+        "description": "技术与阅读",
+        "host": "www.ruanyifeng.com/blog/"
+      },
+      {
+        "name": "张鑫旭",
+        "description": "前端开发笔记",
+        "host": "www.zhangxinxu.com/wordpress/"
+      },
+      {
+        "name": "Zwy",
+        "description": "个人小站与链接",
+        "host": "zwy.life/links"
+      }
+    ]
+  },
+  {
+    "name": "实用工具",
+    "items": [
+      {
+        "name": "Squoosh",
+        "description": "图片压缩",
+        "host": "squoosh.app"
+      },
+      {
+        "name": "Excalidraw",
+        "description": "手绘风格画板",
+        "host": "excalidraw.com"
+      },
+      {
+        "name": "Can I use",
+        "description": "兼容性查询",
+        "host": "caniuse.com"
+      }
+    ]
+  },
+  {
+    "name": "趣味网站",
+    "items": [
+      {
+        "name": "WindowSwap",
+        "description": "看世界各地的窗景",
+        "host": "www.window-swap.com"
+      },
+      {
+        "name": "Neal.fun",
+        "description": "网页小实验",
+        "host": "neal.fun"
+      },
+      {
+        "name": "Radio Garden",
+        "description": "地球上的广播",
+        "host": "radio.garden"
+      }
+    ]
+  },
+  {
+    "name": "博客聚合",
+    "items": [
+      {
+        "name": "开往",
+        "description": "随机发现个人网站",
+        "host": "www.travellings.cn"
+      },
+      {
+        "name": "Feedly",
+        "description": "订阅阅读",
+        "host": "feedly.com"
+      },
+      {
+        "name": "Inoreader",
+        "description": "集中阅读订阅",
+        "host": "www.inoreader.com"
+      }
+    ]
+  }
+]

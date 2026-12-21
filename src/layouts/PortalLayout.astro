@@ -1,0 +1,61 @@
+---
+import BackgroundGarden from "../components/BackgroundGarden.astro";
+import SiteHeader from "../components/SiteHeader.astro";
+import HomeView from "../components/HomeView.astro";
+import MusicPlayer from "../components/MusicPlayer.astro";
+import SiteFooter from "../components/SiteFooter.astro";
+import SharedDialog from "../components/SharedDialog.astro";
+import { makeView } from "../lib/view";
+import { artPath } from "../lib/art";
+import { site } from "../lib/content";
+import { toRoutePath } from "../lib/routing";
+import { versionLabel, websiteVersion } from "../lib/version";
+import "../styles/glass.css";
+import "../styles/mint.css";
+import "../styles/optics.css";
+import "../styles/pages.css";
+
+interface Props { route?: string }
+const { route = "" } = Astro.props;
+const { html, title, section, activeArticle } = makeView({ route, art: artPath }).markup();
+const description = activeArticle?.body[0][1] || site.profile.description;
+const documentTitle = (title ? title + " · " : "") + "duanfq · 个人门户 " + versionLabel;
+---
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <script is:inline>
+      (() => {
+        const prefersDark = matchMedia("(prefers-color-scheme: dark)").matches;
+        let theme;
+        try { theme = localStorage.getItem("mint.mode"); } catch {}
+        document.documentElement.classList.toggle("dark", theme ? theme === "dark" : prefersDark);
+      })();
+    </script>
+    <title>{documentTitle}</title>
+    <meta name="application-version" content={websiteVersion}> <meta name="description" content={description}>
+    <meta property="og:title" content={documentTitle}>
+    <meta property="og:description" content={description}>
+    <link rel="canonical" href={new URL(toRoutePath(route), site.origin)}>
+    <link rel="icon" href="/assets/art/light/leaf.svg">
+  </head>
+  <body class:list={{ inside: !!route }}>
+    <BackgroundGarden />
+    <div class="layout">
+      <SiteHeader section={section} />
+      <main>
+        <HomeView />
+        <MusicPlayer />
+        <div id="view" hidden={!route} set:html={html}></div>
+        <SiteFooter />
+      </main>
+    </div>
+    <button id="mini" class="glass" hidden></button>
+    <SharedDialog />
+    <script>
+      import "../browser/navigation.js";
+    </script>
+  </body>
+</html>

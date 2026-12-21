@@ -1,0 +1,45 @@
+{
+  "name": "duanfq-portal",
+  "version": "1.5.0-rc.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "packageManager": "pnpm@10.34.10",
+  "scripts": {
+    "dev": "astro dev --host 127.0.0.1",
+    "build": "astro build",
+    "preview": "astro preview --host 127.0.0.1",
+    "check": "astro check",
+    "lint": "eslint src/browser src/lib/view.js astro.config.mjs eslint.config.mjs",
+    "format:check": "prettier --check astro.config.mjs eslint.config.mjs package.json tsconfig.json src/lib src/types src/components src/content.config.ts",
+    "test": "node --test --experimental-strip-types tests/unit/*.test.ts",
+    "test:e2e": "python tests/e2e.py",
+    "test:visual": "python tests/visual.py",
+    "check:content": "python scripts/check.py",
+    "check:package": "python scripts/package.py --verify"
+  },
+  "dependencies": {
+    "astro": "7.5.2",
+    "@astrojs/react": "7.1.10",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "eslint": "10.17.0",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3"
+  },
+  "pnpm": {
+    "overrides": {
+      "shiki": "4.6.1",
+      "css-what": "8.1.0",
+      "sharp": "0.35.5",
+      "esbuild": "0.28.1"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+---
+import { getCollection } from "astro:content";
+import PortalLayout from "../layouts/PortalLayout.astro";
+import { articles, staticRoutes } from "../lib/content";
+
+export async function getStaticPaths() {
+  const collection = await getCollection("blog", ({ data }) => !data.draft);
+  const slugs = new Set(collection.map(entry => entry.data.slug));
+  if (slugs.size !== collection.length || slugs.size !== articles.length || articles.some(post => !slugs.has(post.id))) {
+    throw new Error("博客内容、路由和文章顺序不一致");
+  }
+  return staticRoutes.map(route => ({ params: { route: route || undefined }, props: { route } }));
+}
+const { route } = Astro.props;
+---
+<PortalLayout route={route} />

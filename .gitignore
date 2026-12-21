@@ -9,3 +9,8 @@ node_modules/
 dist/
 test-results/
 *.log
+.venv/
+node_modules/
+.astro/
+dist/
+deliverables/

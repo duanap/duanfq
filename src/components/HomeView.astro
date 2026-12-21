@@ -1,0 +1,13 @@
+---
+import HomeLike from './HomeLike';
+import HomeRows from './HomeRows.astro';
+---
+<section class="hero"><div class="intro"><small id="greeting"></small><h1>Hi, I’m <em>duanfq</em></h1><p>用代码和创意，做一些有趣的游戏与小作品。</p></div><div class="banner glass"><div class="vista"><img class="sprig" data-art="leaves" alt=""><img id="land" alt="草地上蜷睡的小狗"></div><div id="dots"><button aria-label="草地"></button><button aria-label="窗边"></button></div></div></section>
+<div class="cards">
+<section><h2><button data-go="作品">我的作品</button></h2><div class="glass card" id="projects"><HomeRows kind="projects" /></div></section>
+<section class="extra"><h2><button data-go="动态">最新朋友圈</button></h2><div class="glass card moment"><button data-go="动态" class="post"><img data-art="leaf"><span>duanfq{"　"}<small>2 小时前</small><br>给主页换了一片草地，小狗也有了晒太阳的地方。</span></button><button class="snapshot" data-go="窗边"><img data-art="scene0" alt="窗边的阳光"></button><HomeLike client:visible /></div></section>
+<section class="extra anniversary"><div class="glass card"><button data-go="纪念日">我们相恋了<strong><i id="days"></i> 天</strong><img data-art="pair" alt=""></button></div></section>
+<section><h2><button data-go="博客">最近博客</button></h2><div class="glass card" id="blog"><HomeRows kind="blog" /></div></section>
+<section><h2><button data-go="更新日志">更新日志</button></h2><div class="glass card" id="updates"><HomeRows kind="updates" /></div></section>
+<section class="extra cloud"><div class="glass card" id="tags"><HomeRows kind="tags" /></div></section>
+</div>

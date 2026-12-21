@@ -1,0 +1,23 @@
+---
+import { artPath } from "../lib/art";
+import { homePosts, projects } from "../lib/content";
+import { icon } from "../lib/icons";
+
+interface Props { kind: "projects" | "blog" | "updates" | "tags" }
+const { kind } = Astro.props;
+const artKeys = ["board", "cards"];
+const tags = ["Polytour", "Hearts", "设计", "前端", "游戏开发", "随笔", "学习", "摄影", "生活"];
+---
+{kind === "projects" && [0, 1].map(i => (
+  <button class="row" data-go={"p" + i}><img src={artPath(artKeys[i])} alt=""><span><b>{projects[i][0]}</b><small>{projects[i][1]}</small></span><i class="out"><Fragment set:html={icon("out")} /></i></button>
+))}
+{kind === "blog" && homePosts.map((post, i) => (
+  <button class="row" data-go={"b" + i}><span>{post[0]}</span><time>{post[1]}</time></button>
+))}
+{kind === "updates" && [0, 1, 5].map(i => (
+  <button class="row" data-go={"r" + i}>
+    {i === 5 ? <img data-art="leaf" alt=""> : <img src={artPath(artKeys[i])} alt="">}
+    <span>{projects[i][0] + " · " + projects[i][2]}</span><Fragment set:html={icon("right")} />
+  </button>
+))}
+{kind === "tags" && tags.map(tag => <button data-go={"#" + tag}>{tag}</button>)}

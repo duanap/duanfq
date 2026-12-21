@@ -1,0 +1,151 @@
+import type {
+  BlogPost,
+  LinkCategory,
+  Moment,
+  MusicTrack,
+  NavigationItem,
+  Project,
+  SiteConfig,
+} from "../types/content";
+import projectsJson from "../content/projects.json";
+import momentsJson from "../content/moments.json";
+import linkGroupsJson from "../content/linkGroups.json";
+import blogOrder from "../content/blogOrder.json";
+
+const markdown = import.meta.glob<string>("../content/blog/*.md", {
+  eager: true,
+  query: "?raw",
+  import: "default",
+});
+const allProjects = projectsJson as Project[];
+const allMoments: Moment[] = momentsJson;
+const linkGroups: LinkCategory[] = linkGroupsJson;
+interface Metadata {
+  title: string;
+  slug: string;
+  description: string;
+  publishedAt: string;
+  category: BlogPost["category"];
+  tags: string[];
+  cover: string;
+  featured: boolean;
+  draft: boolean;
+}
+
+const allArticles = blogOrder.map((id): BlogPost => {
+  const source = markdown["../content/blog/" + id + ".md"];
+  if (!source) throw new Error("缺少博客文章：" + id);
+  const parsed = source
+    .replace(/\r\n/g, "\n")
+    .match(/^---\n([\s\S]+?)\n---\n([\s\S]*)$/);
+  if (!parsed) throw new Error("博客元数据格式错误：" + id);
+  const m: Metadata = JSON.parse(parsed[1]);
+  if (m.slug !== id) throw new Error("博客 slug 与文件名不一致：" + id);
+  const body = Array.from(
+    parsed[2].matchAll(/^## ([^\n]+)\n\n([\s\S]*?)(?=\n## |$)/gm),
+    ([, heading, text]): [string, string] => [heading, text.trim()],
+  );
+  return {
+    id,
+    title: m.title,
+    date: m.publishedAt,
+    tags: m.tags,
+    category: m.category,
+    cover: m.cover,
+    body,
+    featured: m.featured,
+    draft: m.draft,
+  };
+});
+
+export const getProjects = () => allProjects;
+export const getProjectBySlug = (slug: string) =>
+  allProjects.find((p) => p.slug === slug);
+export const getProjectChangelogs = (slug: string) =>
+  getProjectBySlug(slug)?.changelog ?? [];
+export const getRecentChangelogs = () =>
+  ["polytour", "hearts", "portal"].flatMap((slug) =>
+    getProjectChangelogs(slug)
+      .slice(0, 1)
+      .map((entry) => ({ ...entry, slug })),
+  );
+export const getMoments = () => allMoments;
+export const getBlogPosts = () => allArticles.filter((post) => !post.draft);
+export const getBlogPostBySlug = (slug: string) =>
+  getBlogPosts().find((post) => post.id === slug);
+export const getFeaturedPosts = () =>
+  getBlogPosts().filter((post) => post.featured);
+export const getTags = () => [
+  ...new Set([...getBlogPosts(), ...getMoments()].flatMap((item) => item.tags)),
+];
+export const getCategories = () => [
+  ...new Set(getBlogPosts().map((post) => post.category)),
+];
+export const getLinks = () => linkGroups;
+export const getFriendLinks = () =>
+  linkGroups.find((group) => group.name === "友链")?.items ?? [];
+
+export const articles = getBlogPosts();
+export const moments = getMoments();
+// 定稿标记仍由共享渲染器使用；所有内容只在 content 中维护。
+export const projects = allProjects.map((p) => [
+  p.name,
+  p.summary,
+  p.changelog[0].title,
+  p.changelog[0].description,
+  p.category,
+]);
+export const workNames = allProjects.map((p) => p.translatedName);
+export const slugs = allProjects.map((p) => p.slug);
+export const specs = allProjects.map((p) => p.specs);
+export const galleries = allProjects.map((p) => p.gallery);
+export const histories = allProjects.map((p) =>
+  p.changelog.slice(1).map((entry) => [entry.title, entry.description]),
+);
+export const groups = linkGroups.map((group) => [
+  group.name,
+  group.items.map((item) => [item.name, item.description, item.host]),
+]);
+export const cats = articles.map((post) => post.category);
+export const homePosts = getFeaturedPosts().map((post) => [
+  post.title,
+  post.date.slice(5),
+]);
+export const inWork = (i: number) => "works/" + slugs[i];
+export const blogPath = "activity/blog";
+export const social = "activity/moments";
+
+export const musicTracks: MusicTrack[] = [
+  "草地微风",
+  "窗边小调",
+  "月下萤火",
+].map((title, i) => ({ title, src: "/assets/audio/song" + i + ".mp3" }));
+export const navigation: NavigationItem[] = [
+  { label: "首页", route: "", icon: "home" },
+  { label: "作品", route: "works", icon: "game" },
+  { label: "动态", route: social, icon: "people" },
+  { label: "好站", route: "links", icon: "book" },
+  { label: "关于", route: "about", icon: "person" },
+];
+
+export const site: SiteConfig = {
+  origin: "https://duanap.cn",
+  profile: {
+    name: "duanfq",
+    description: "用代码和创意，做一些有趣的游戏与小作品。",
+  },
+  anniversary: { since: "2023-05-17" },
+};
+
+export const staticRoutes = [
+  "",
+  "works",
+  ...slugs.map((slug) => "works/" + slug),
+  social,
+  ...moments.map((moment) => social + "/" + moment.id),
+  blogPath,
+  blogPath + "/archive",
+  ...articles.map((post) => "blog/" + post.id),
+  "links",
+  "about",
+];
