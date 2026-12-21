@@ -103,10 +103,29 @@ def capture(browser, files, path, theme, viewport, old):
         context.close()
 
 
+def approved_detail_control(baseline):
+    """只对 V1.4 手机作品详情复刻已单独批准的无盒装饰边框修复。"""
+    control = dict(baseline)
+    css = next(key for key in baseline if key.rsplit("/", 1)[-1] == "optics.css")
+    script = next(key for key in baseline if key.rsplit("/", 1)[-1] == "app.js")
+    marker = b"filter(el=>el.clientHeight<800)"
+    if control[script].count(marker) != 1:
+        raise RuntimeError("冻结基准的折射目标发生变化；停止应用窄范围对照")
+    control[script] = control[script].replace(
+        marker, b"filter(el=>el.getClientRects().length && el.clientHeight<800)", 1
+    )
+    control[css] += (
+        b"\n@media (max-width:1023px),(max-height:500px){"
+        b"#view .detail > .info:before,#view .detail > .info:after{content:none}}\n"
+    )
+    return control
+
+
 def compare(browser, baseline, current, stage_one=False):
     out = ROOT / "test-results" / os.getenv("PORTAL_VISUAL_REPORT", "stage-one" if stage_one else "visual")
     subset = os.getenv("PORTAL_VISUAL_DIAGNOSTIC", "").split(",")
     failures = []
+    detail_control = None if stage_one else approved_detail_control(baseline)
     for width, height in [(1440, 900), (390, 844)]:
         for theme in ("light", "dark"):
             for path in CASES:
@@ -120,11 +139,27 @@ def compare(browser, baseline, current, stage_one=False):
                     before, histories, old_errors = capture(browser, baseline, path, theme, v, True)
                     after, actual, errors = capture(browser, current, path, theme, v, stage_one)
                     good = not old_errors and not errors and actual["scrollWidth"] <= width
-                    (folder / "metrics.json").write_text(json.dumps({"source": histories, "candidate": actual,
-                        "sourceErrors": old_errors, "candidateErrors": errors}, ensure_ascii=False, indent=2), encoding="utf-8")
-                    for scope, a, b in zip(("full", "viewport"), before, after):
-                        a.save(folder / f"{scope}-baseline.png")
+                    report = {"source": histories, "candidate": actual,
+                              "sourceErrors": old_errors, "candidateErrors": errors}
+                    pixel_reference = before
+                    if detail_control is not None and (width, height, path) == (390, 844, "works/polytour"):
+                        pixel_reference, width_evidence, control_errors = capture(browser, detail_control, path, theme, v, True)
+                        width_ok = (
+                            not control_errors and histories["scrollWidth"] == 391
+                            and width_evidence["scrollWidth"] == actual["scrollWidth"] == 390
+                            and histories["bounds"] == width_evidence["bounds"] == actual["bounds"]
+                            and before[0].size[0] == 391
+                            and pixel_reference[0].size[0] == after[0].size[0] == 390
+                        )
+                        good = good and width_ok
+                        report.update({"approvedWidthControl": width_evidence, "widthCheckPassed": width_ok,
+                                       "controlErrors": control_errors})
+                    (folder / "metrics.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+                    for scope, frozen, a, b in zip(("full", "viewport"), before, pixel_reference, after):
+                        frozen.save(folder / f"{scope}-baseline.png")
                         b.save(folder / f"{scope}-actual.png")
+                        if pixel_reference is not before:
+                            a.save(folder / f"{scope}-width-control.png")
                         delta = ImageChops.difference(a, b) if a.size == b.size else None
                         if delta is None or delta.getbbox():
                             good = False
