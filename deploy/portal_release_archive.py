@@ -1,4 +1,14 @@
-"""独立本机静态工件保留与复验；不控制 DNS、站点、EdgeOne 或数据库。"""
+"""独立本机静态工件保留与复验；不控制 DNS、站点、EdgeOne 或数据库。
+
+restore-local 仅供归档审计、保留历史和本机取证，恢复目录不能当作发布候选。
+rollback-preflight / restore-candidate 需要明确提供私有撤稿清单 --withdrawals：
+{"format":1,"blocked_content_sha256":["某个包含已隐私撤回版本的64位快照SHA-256"]}
+清单由负责撤回的人逐个登记所有包含撤回版本的快照，留在隔离受控目录；
+不同工件 ID 引用同一已登记快照时一并阻断。只有确认为无撤回时才提供空列表，
+不把缺失和空清单等同。预检不会对清单未登记的内容作保证，更不是在线切换许可。
+隔离成功输出仍不得挂载到线上。既有云部署、CDN 缓存和第三方已下载内容
+不在本工具控制范围；本工具不删除它们，也不能承诺它们已被清除。
+"""
 
 from __future__ import annotations
 
@@ -15,6 +25,7 @@ ROOT_MARKER = {"format": 1, "purpose": "portal-separate-static-archive"}
 MANIFEST = "artifact-manifest.json"
 MINIMUM = 20
 GIT = re.compile(r"[0-9a-f]{40}")
+POLICY_LIMIT = 1024 * 1024
 
 
 def _load(path: Path, limit: int):
@@ -121,34 +132,100 @@ def inventory(raw):
     return {"verified": sorted(verified, key=lambda x: (x["utc"], x["id"])), "minimum": MINIMUM, "meetsMinimum": len(verified) >= MINIMUM}
 
 
-def restore_local(raw, release_id, output):
+def _withdrawal_policy(raw):
+    if raw is None:
+        raise ops.OpsError("未提供撤稿清单，不能作为回退候选")
+
+    def unique_fields(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ops.OpsError("撤稿清单含重复字段")
+        return result
+
+    path = ops.existing(raw, directory=False)
+    with path.open("rb") as stream:
+        data = stream.read(POLICY_LIMIT + 1)
+    if len(data) > POLICY_LIMIT:
+        raise ops.OpsError("撤稿清单过大")
+    try:
+        policy = json.loads(data.decode("utf-8"), object_pairs_hook=unique_fields)
+    except (ValueError, RecursionError) as error:
+        raise ops.OpsError("撤稿清单不是有效 JSON") from error
+    if (
+        not isinstance(policy, dict)
+        or set(policy) != {"format", "blocked_content_sha256"}
+        or type(policy["format"]) is not int
+        or policy["format"] != 1
+        or not isinstance(policy["blocked_content_sha256"], list)
+    ):
+        raise ops.OpsError("无法识别撤稿清单格式")
+    hashes = policy["blocked_content_sha256"]
+    if any(not isinstance(item, str) or not ops.HEX.fullmatch(item) for item in hashes):
+        raise ops.OpsError("撤稿清单只能包含有效快照 SHA-256")
+    blocked = set(hashes)
+    if len(blocked) != len(hashes):
+        raise ops.OpsError("撤稿清单含重复快照")
+    return blocked
+
+
+def _require_not_withdrawn(report, withdrawals):
+    if report["content_sha256"] in _withdrawal_policy(withdrawals):
+        raise ops.OpsError("快照涉及隐私撤回，不得作为回退候选")
+
+
+def rollback_preflight(raw, release_id, withdrawals=None):
+    root, key = _root(raw), ops.ident(release_id)
+    version = ops.existing(root / "versions" / key, directory=True)
+    _require_not_withdrawn(_verify(version, key), withdrawals)
+    return {"id": key, "isolatedCandidateEligible": True, "onlineSwitchAuthorized": False}
+
+
+def _restore(raw, release_id, output, verify_candidate=None):
     root, key, dest = _root(raw), ops.ident(release_id), ops.exclusive(output)
     ops.disjoint(root, dest)
     version = ops.existing(root / "versions" / key, directory=True)
     report = _verify(version, key)
+    if verify_candidate:
+        verify_candidate(report)  # 拒绝时不创建锁、临时目录或恢复目录。
     with ops.output_lock(dest), ops.staged(dest) as partial:
         copy = partial / "site"
         ops.copy_tree(version / "site", copy, allowed=_static_allowed)
         if _assets(copy) != report["files"]:
             raise ops.OpsError("恢复目录和归档哈希不一致")
         ops.write_json(partial / MANIFEST, report)
+        if verify_candidate:
+            # 复制期间清单改变时，在原子公布隔离目录前再读一次。
+            verify_candidate(report)
     return {"restored": key, "fileCount": len(report["files"])}
 
 
+def restore_local(raw, release_id, output):
+    return _restore(raw, release_id, output)
+
+
+def restore_candidate(raw, release_id, output, withdrawals=None):
+    result = _restore(
+        raw, release_id, output, lambda report: _require_not_withdrawn(report, withdrawals)
+    )
+    return {**result, "onlineSwitchAuthorized": False}
+
+
 def main(argv=None):
-    cli = argparse.ArgumentParser(description=__doc__)
+    cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     actions = cli.add_subparsers(dest="action", required=True)
-    for name in ("init", "save", "inventory", "restore-local"):
+    for name in ("init", "save", "inventory", "restore-local", "rollback-preflight", "restore-candidate"):
         parser = actions.add_parser(name)
         parser.add_argument("--root", required=True)
-        if name in ("save", "restore-local"):
+        if name in ("save", "restore-local", "rollback-preflight", "restore-candidate"):
             parser.add_argument("--id", required=True)
         if name == "save":
             parser.add_argument("--source", required=True)
             parser.add_argument("--commit", required=True)
             parser.add_argument("--content-sha256", required=True)
-        if name == "restore-local":
+        if name in ("restore-local", "restore-candidate"):
             parser.add_argument("--output", required=True)
+        if name in ("rollback-preflight", "restore-candidate"):
+            parser.add_argument("--withdrawals", required=True)
     args = cli.parse_args(argv)
     try:
         match args.action:
@@ -158,6 +235,10 @@ def main(argv=None):
                 result = save(args.root, args.source, args.id, args.commit, args.content_sha256)
             case "restore-local":
                 result = restore_local(args.root, args.id, args.output)
+            case "rollback-preflight":
+                result = rollback_preflight(args.root, args.id, args.withdrawals)
+            case "restore-candidate":
+                result = restore_candidate(args.root, args.id, args.output, args.withdrawals)
             case _:
                 result = inventory(args.root)
         print(json.dumps(result, ensure_ascii=False))
