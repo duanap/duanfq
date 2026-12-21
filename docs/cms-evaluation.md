@@ -14,3 +14,7 @@
 结论：使用轻量自建。单管理员低并发，现有腾讯云仅在明确授权后作为运行目标，不先创建账号、数据库或服务。使用 SQLite 一致性备份与结构化导出保留可迁移性；不要复制正在写入的单个 SQLite 数据库文件充当唯一备份。
 
 Astro 静态页可独立托管，不需要另外买服务器。动态 API 需要权威持久层。EdgeOne Makers Cloud Functions + [托管 PostgreSQL](https://pages.edgeone.ai/zh/document/postgresql-quick-start)可作为免自管服务的备选，文档说明 PostgreSQL Beta 不收费，不代表长期方案可免费；[配额限制](https://pages.edgeone.ai/document/limits-and-quotas)、[免费版地区限制](https://pages.edgeone.ai/document/cloud-functions)、境内可用性、身份绑定、事务并发、导出与恢复需要单独验证。依据[最终一致性说明](https://pages.edgeone.ai/zh/document/kv-storage)，不把 KV 当作评论审核、会话撤销、点赞和发布的唯一权威库。图床使用独立适配，不改其它仓库。
+
+### 托管 PostgreSQL 备选更新
+
+用户补充已有 EdgeOne Makers 托管 PostgreSQL 申请通过。因此未来具备申请层面的可行性，但这不等同正式数据库、权限和配额验收。当前维持已验证的 SQLite：可在已有服务器运行、无需另开数据库服务、具备一致性备份和隔离恢复，阶段性不会为替换数据库引入新风险。后续如做免服务器验证，优先走独立测试项目和合成数据，验证事务、同源鉴权、实际区域、配额、备份导出/恢复和异地访问；这轮不连接、配置或写入用户现有库。
