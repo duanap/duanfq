@@ -55,6 +55,7 @@ export function bindOptics(mobile) {
  const targets=[banner,...all('.card,.player,header,nav')]
  const createLens=(el,i)=>{
    const photo=el===banner
+   let refreshInitialNav=el.matches('nav')
    const rim=document.createElement('span')
    rim.className='liquid-rim'
    rim.ariaHidden='true'
@@ -83,6 +84,16 @@ export function bindOptics(mobile) {
        displacement.setAttribute('scale',photo?d*.84:5)
        if(photo)vista.style.filter='url(#'+id+')'
        else rim.style.backdropFilter='url(#'+id+') blur(1px) saturate(118%)'
+       if(refreshInitialNav){
+         refreshInitialNav=false
+         // 在真实的初次折射完成后刷新同一个固定导航层；同一任务原位移动，不隐藏导航。
+         requestAnimationFrame(()=>requestAnimationFrame(()=>{
+           if(!mobile.matches||!el.isConnected||el.contains(document.activeElement))return
+           const parent=el.parentNode, next=el.nextSibling
+           parent.removeChild(el)
+           parent.insertBefore(el,next)
+         }))
+       }
      }
      ready.src=url
    }
