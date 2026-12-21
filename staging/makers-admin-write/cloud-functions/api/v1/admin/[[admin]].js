@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { createCloudStageAdminEntry } from "../../../lib/stage-admin/edge-cloud-stage-admin.js";
 
 const allowedRpc = new Map([
@@ -22,6 +23,27 @@ function denied() {
       "X-Robots-Tag": "noindex, nofollow, noarchive",
     },
   });
+}
+
+function attestedOrigin(request, key, expires) {
+  const origin = new URL(request.url).origin;
+  const proof = request.headers.get("x-portal-stage-origin-proof");
+  // Deployment-specific hosts are allocated only after upload. The operator
+  // must attest the exact origin obtained from the authenticated control plane.
+  const remaining = Number(expires) - Date.now();
+  if (
+    remaining <= 0 ||
+    remaining > 30 * 60 * 1000 ||
+    typeof key !== "string" ||
+    !/^[a-f0-9]{64}$/.test(key) ||
+    typeof proof !== "string" ||
+    !/^[a-f0-9]{64}$/.test(proof)
+  )
+    return null;
+  const expected = createHmac("sha256", Buffer.from(key, "hex"))
+    .update("portal-stage-admin-v1\n" + origin)
+    .digest();
+  return timingSafeEqual(expected, Buffer.from(proof, "hex")) ? origin : null;
 }
 
 async function boundedJson(response) {
@@ -60,7 +82,6 @@ export function createStageAdminGateway(
   if (
     env?.PORTAL_STAGE_ADMIN_ENABLED !== "1" ||
     !nodeVersion.startsWith("20.") ||
-    typeof origin !== "string" ||
     typeof host !== "string" ||
     !/^makers-[a-z0-9-]+\.ap-(?:guangzhou|singapore)\.pg\.edgeone\.site$/.test(
       host,
@@ -86,51 +107,61 @@ export function createStageAdminGateway(
   } catch {
     return async () => denied();
   }
-  return createCloudStageAdminEntry({
-    enabled: true,
-    origin,
-    loginUntil: Number(expires),
-    passwordHash: env.PORTAL_STAGE_ADMIN_PASSWORD_HASH,
-    client: {
-      async rpc(name, args) {
-        const permitted = allowedRpc.get(name);
-        if (
-          !permitted ||
-          Object.keys(args).sort().join(",") !== permitted.join(",")
-        )
-          throw new Error("unexpected RPC");
-        const url = new URL(`/rest/v1/rpc/${name}`, endpoint.origin);
-        const response = await fetcher(url.href, {
-          method: "POST",
-          redirect: "error",
-          cache: "no-store",
-          headers: {
-            "Content-Type": "application/json",
-            apikey: key,
-            Authorization: `Bearer ${key}`,
-          },
-          body: JSON.stringify(args),
-          signal: AbortSignal.timeout(4000),
-        });
-        if (response.redirected) throw new Error("unexpected redirect");
-        const json = await boundedJson(response);
-        if (!response.ok) {
-          return {
-            data: null,
-            error: {
-              code: ["P7101", "P7102"].includes(json?.code)
-                ? json.code
-                : "unavailable",
+  const entry = (trustedOrigin) =>
+    createCloudStageAdminEntry({
+      enabled: true,
+      origin: trustedOrigin,
+      loginUntil: Number(expires),
+      passwordHash: env.PORTAL_STAGE_ADMIN_PASSWORD_HASH,
+      client: {
+        async rpc(name, args) {
+          const permitted = allowedRpc.get(name);
+          if (
+            !permitted ||
+            Object.keys(args).sort().join(",") !== permitted.join(",")
+          )
+            throw new Error("unexpected RPC");
+          const url = new URL(`/rest/v1/rpc/${name}`, endpoint.origin);
+          const response = await fetcher(url.href, {
+            method: "POST",
+            redirect: "error",
+            cache: "no-store",
+            headers: {
+              "Content-Type": "application/json",
+              apikey: key,
+              Authorization: `Bearer ${key}`,
             },
-          };
-        }
-        if (Array.isArray(json) || typeof json === "boolean") {
-          return { data: Array.isArray(json) ? json : [json], error: null };
-        }
-        throw new Error("unexpected response");
+            body: JSON.stringify(args),
+            signal: AbortSignal.timeout(4000),
+          });
+          if (response.redirected) throw new Error("unexpected redirect");
+          const json = await boundedJson(response);
+          if (!response.ok) {
+            return {
+              data: null,
+              error: {
+                code: ["P7101", "P7102"].includes(json?.code)
+                  ? json.code
+                  : "unavailable",
+              },
+            };
+          }
+          if (Array.isArray(json) || typeof json === "boolean") {
+            return { data: Array.isArray(json) ? json : [json], error: null };
+          }
+          throw new Error("unexpected response");
+        },
       },
-    },
-  });
+    });
+  if (typeof origin === "string") return entry(origin);
+  return async (request) => {
+    const trustedOrigin = attestedOrigin(
+      request,
+      env?.PORTAL_STAGE_ADMIN_ORIGIN_PROOF_KEY,
+      expires,
+    );
+    return trustedOrigin ? entry(trustedOrigin)(request) : denied();
+  };
 }
 
 export function onRequest({ request, env }) {

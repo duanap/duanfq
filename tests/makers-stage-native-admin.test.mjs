@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -80,4 +80,25 @@ test("Makers native Node 20: compiled route signs in using bound HTTPS transport
   const cookie = response.headers.get("set-cookie").split(";")[0].split("=")[1];
   assert.equal(tokenDigest(cookie), rawSessionDigest);
   assert.ok(!JSON.stringify(await response.json()).includes(cookie));
+  const proofKey = randomBytes(32);
+  const gateway = createStageAdminGateway(
+    {
+      ...env,
+      PORTAL_STAGE_ADMIN_ORIGIN: undefined,
+      PORTAL_STAGE_ADMIN_ORIGIN_PROOF_KEY: proofKey.toString("hex"),
+    },
+    fetcher,
+  );
+  const proof = createHmac("sha256", proofKey)
+    .update("portal-stage-admin-v1\n" + origin)
+    .digest("hex");
+  assert.equal((await gateway(submit(password))).status, 404);
+  const wrong = new Request(
+    "https://duanfq-admin-staging-another.edgeone.run" + route,
+    { headers: { "x-portal-stage-origin-proof": proof } },
+  );
+  assert.equal((await gateway(wrong)).status, 404);
+  const proved = submit(password);
+  proved.headers.set("x-portal-stage-origin-proof", proof);
+  assert.equal((await gateway(proved)).status, 200);
 });
