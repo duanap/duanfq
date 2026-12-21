@@ -15,3 +15,5 @@ python scripts/record_local_release.py verify --candidate /project/test-results/
 ```
 
 下一候选记录时可以另加 `--previous /project/test-results/preview-001`。使用已获授权的隔离数据库，不引用正式库。
+
+本机归档已初始化后，可使用 `python scripts/record_local_release.py archive --candidate <本机候选绝对目录> --root <本机归档绝对目录>`。两个目录均限 `test-results` 内独立演练；归档命令不接受手填 SHA，而从已逐文件复验的候选收据绑定源码与内容版本。归档前再次核对文件，正式归档仍不允许覆盖。该记录仅含公开前台，不计入前后台联合归档保留 20 版的阈值；继续应用既有的撤稿回退预检，不获得上线权限。

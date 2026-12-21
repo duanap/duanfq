@@ -23,7 +23,7 @@ from lifecycle_publish import (
 
 sys.path.insert(0, str(ROOT / "deploy"))
 import portal_ops as ops
-from portal_release_archive import _static_allowed
+from portal_release_archive import _static_allowed, save as save_archive
 from receipt_media import ORIGIN, IMAGE_PATH
 
 RECEIPT = "candidate-receipt.json"
@@ -189,6 +189,21 @@ def record(database, directory, *, mode, release_id, previous=None, node="node",
     return verify(dest)
 
 
+def archive_record(directory, root):
+    item = ops.existing(directory, directory=True)
+    scope = (ROOT / "test-results").resolve()
+    archive_root = ops.existing(root, directory=True)
+    if not item.is_relative_to(scope) or not archive_root.is_relative_to(scope):
+        raise PublishError("归档录入仅允许隔离演练目录")
+    report = verify(item)
+    current = report["candidate"]
+    result = save_archive(
+        archive_root, item / "site", current["releaseId"], current["sourceCommit"],
+        current["contentRevision"], expected_files=report["files"], frontend=True,
+    )
+    return {**result, "scope": "local-candidate", "onlineSwitchAuthorized": False}
+
+
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     action = cli.add_subparsers(dest="action", required=True)
@@ -203,8 +218,14 @@ def main(argv=None):
     emit.add_argument("--live-interactions", action="store_true")
     check = action.add_parser("verify")
     check.add_argument("--candidate", required=True)
+    archive = action.add_parser("archive")
+    archive.add_argument("--candidate", required=True)
+    archive.add_argument("--root", required=True)
     args = cli.parse_args(argv)
     try:
+        if args.action == "archive":
+            print(json.dumps(archive_record(args.candidate, args.root), ensure_ascii=False))
+            return 0
         report = (verify(args.candidate) if args.action == "verify" else
                   record(args.database, args.out, mode=args.mode, release_id=args.release_id,
                          previous=args.previous, node=args.node, live=args.live_interactions,

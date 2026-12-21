@@ -60,14 +60,15 @@ def _static_allowed(key):
         raise ops.OpsError("只保留已生成的静态前后台工件")
 
 
-def _assets(site):
+def _assets(site, *, frontend=False):
     site = ops.existing(site, directory=True)
     found = {}
     for key, path in ops.files_in(site):
         _static_allowed(key)
         size, sha = ops.digest(path)
         found[key] = {"bytes": size, "sha256": sha}
-    if not set(ops.REQUIRED) <= set(found):
+    required = (set(ops.REQUIRED) - {"admin/index.html"}) | {"works/index.html", "activity/moments/index.html", "activity/blog/index.html"} if frontend else set(ops.REQUIRED)
+    if not required <= set(found):
         raise ops.OpsError("归档缺少必需的静态页面")
     return found
 
@@ -84,26 +85,31 @@ def _verify(location, release_id):
         raise ops.OpsError("工件目录含缺失或多余项目")
     report = _load(location / MANIFEST, 16 * 1024 * 1024)
     keys = {"format", "id", "source_commit", "content_sha256", "created_utc", "files"}
+    frontend = isinstance(report, dict) and report.get("format") == 2
+    if frontend:
+        keys.add("artifact_scope")
     if not isinstance(report, dict) or set(report) != keys:
         raise ops.OpsError("无法识别工件清单格式")
-    if report["format"] != 1 or report["id"] != release_id:
+    if (report["format"] not in (1, 2) or report["id"] != release_id or (frontend and report["artifact_scope"] != "public-frontend")):
         raise ops.OpsError("工件身份或清单版本不一致")
     _meta(report["source_commit"], report["content_sha256"])
     if not isinstance(report["created_utc"], str):
         raise ops.OpsError("归档时刻无效")
     if datetime.fromisoformat(report["created_utc"]).tzinfo != timezone.utc:
         raise ops.OpsError("归档时刻不在 UTC")
-    if _assets(location / "site") != report["files"]:
+    if _assets(location / "site", frontend=frontend) != report["files"]:
         raise ops.OpsError("工件的文件集合、长度或 SHA-256 不一致")
     return report
 
 
-def save(raw, sources, release_id, commit, content_sha):
+def save(raw, sources, release_id, commit, content_sha, *, expected_files=None, frontend=False):
     root, src, key = _root(raw), ops.existing(sources, directory=True), ops.ident(release_id)
     _meta(commit, content_sha)
     ops.disjoint(root, src)
     dest = ops.exclusive(root / "versions" / key)
-    expected = _assets(src)
+    expected = _assets(src, frontend=frontend)
+    if expected_files is not None and expected != expected_files:
+        raise ops.OpsError("候选收据和待归档文件不一致")
     with ops.output_lock(dest), ops.staged(dest) as partial:
         ops.copy_tree(src, partial / "site", allowed=_static_allowed)
         record = {
@@ -114,6 +120,8 @@ def save(raw, sources, release_id, commit, content_sha):
             "created_utc": datetime.now(timezone.utc).isoformat(),
             "files": expected,
         }
+        if frontend:
+            record.update(format=2, artifact_scope="public-frontend")
         ops.write_json(partial / MANIFEST, record)
         _verify(partial, key)
     return {"archived": key, "fileCount": len(expected)}
@@ -122,14 +130,15 @@ def save(raw, sources, release_id, commit, content_sha):
 def inventory(raw):
     root = _root(raw)
     verified = []
+    frontends = []
     for path in sorted((root / "versions").iterdir()):
         # 同一工具在原子入库失败时留下诊断副本，永远不把半成品计为可恢复。
         if path.name.startswith(".") and (".partial-" in path.name or path.name.endswith(".portal-ops-lock")):
             continue
         key = ops.ident(path.name)
         record = _verify(ops.existing(path, directory=True), key)
-        verified.append({"id": key, "utc": record["created_utc"]})
-    return {"verified": sorted(verified, key=lambda x: (x["utc"], x["id"])), "minimum": MINIMUM, "meetsMinimum": len(verified) >= MINIMUM}
+        (frontends if record["format"] == 2 else verified).append({"id": key, "utc": record["created_utc"]})
+    return {"verified": sorted(verified, key=lambda x: (x["utc"], x["id"])), "publicFrontendOnly": frontends, "minimum": MINIMUM, "meetsMinimum": len(verified) >= MINIMUM}
 
 
 def _withdrawal_policy(raw):
@@ -190,7 +199,7 @@ def _restore(raw, release_id, output, verify_candidate=None):
     with ops.output_lock(dest), ops.staged(dest) as partial:
         copy = partial / "site"
         ops.copy_tree(version / "site", copy, allowed=_static_allowed)
-        if _assets(copy) != report["files"]:
+        if _assets(copy, frontend=report["format"] == 2) != report["files"]:
             raise ops.OpsError("恢复目录和归档哈希不一致")
         ops.write_json(partial / MANIFEST, report)
         if verify_candidate:

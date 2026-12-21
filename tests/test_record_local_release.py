@@ -96,5 +96,38 @@ class CandidateRecordTests(unittest.TestCase):
         self.assertFalse((self.root/"preview-new").exists())
 
 
+    def test_archive_uses_receipt_identity_and_existing_withdrawal_policy(self):
+        import portal_release_archive as archive
+        record = self.save("old")
+        store = self.root/"archive"
+        archive._init(store)
+        self.assertEqual(release.archive_record(self.root/"old", store)["archived"], "old")
+        hash_value = record["candidate"]["contentRevision"]
+        info = archive._verify(store/"versions"/"old", "old")
+        self.assertEqual(info["content_sha256"], hash_value)
+        self.assertEqual(info["artifact_scope"], "public-frontend")
+        self.assertEqual(len(archive.inventory(store)["verified"]), 0)
+        self.assertFalse("candidate-receipt.json" in info["files"])
+        policy = self.root/"withdrawals.json"
+        (policy).write_text('{"format":1,"blocked_content_sha256":["'+hash_value+'"]}')
+        with self.assertRaises(release.ops.OpsError):
+            archive.rollback_preflight(store, "old", policy)
+        with self.assertRaises(release.ops.OpsError):
+            release.archive_record(self.root/"old", store)
+
+    def test_archive_refuses_source_changed_after_receipt_validation(self):
+        import portal_release_archive as archive
+        self.save("old")
+        store = self.root/"archive"
+        archive._init(store)
+        def changed(root, current, *args, **kwargs):
+            (current/"index.html").write_text("changed before copy")
+            return archive.save(root, current, *args, **kwargs)
+        with patch.object(release, "save_archive", side_effect=changed):
+            with self.assertRaisesRegex(release.ops.OpsError, "待归档文件"):
+                release.archive_record(self.root/"old", store)
+        self.assertFalse((store/"versions"/"old").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
