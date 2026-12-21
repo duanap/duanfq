@@ -3,6 +3,7 @@ import react from "@astrojs/react";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { worksAuthorProjection } from "./scripts/works-author-projection.mjs";
+import { projectAuthorBlog } from "./scripts/blog-author-projection.mjs";
 
 function readSnapshot(file, name, limit = 2 * 1024 * 1024) {
   if (file == null) return null;
@@ -48,6 +49,10 @@ const worksAuthors = worksAuthorProjection(
   ),
   worksSnapshot,
 );
+const authorBlog = projectAuthorBlog(
+  new URL("./src/content/", import.meta.url),
+  blogSnapshot,
+);
 
 export default defineConfig({
   integrations: [react()],
@@ -67,6 +72,7 @@ export default defineConfig({
       ),
       __PORTAL_MOMENTS_AUTHOR_FALLBACK__: JSON.stringify(fallbackMoments),
       __PORTAL_WORKS_AUTHORS__: JSON.stringify(worksAuthors),
+      __PORTAL_BLOG_AUTHORS__: JSON.stringify(authorBlog),
     },
   },
 });

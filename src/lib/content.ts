@@ -14,21 +14,20 @@ import blogOrder from "../content/blogOrder.json";
 import {
   markdownExcerpt,
   markdownSections,
-  publishedManagedIds,
   validatedPosts,
 } from "./published-blog";
 
 declare const __PORTAL_BLOG_SNAPSHOT__: unknown;
+declare const __PORTAL_BLOG_AUTHORS__: {
+  sources: Record<string, string>;
+  publishedIds: string[];
+  unchanged: string[];
+};
 declare const __PORTAL_MOMENTS_SNAPSHOT__: unknown;
 declare const __PORTAL_MOMENTS_AUTHOR_ORDER__: string[];
 declare const __PORTAL_MOMENTS_AUTHOR_FALLBACK__: Moment[];
 declare const __PORTAL_WORKS_SNAPSHOT__: unknown;
 
-const markdown = import.meta.glob<string>("../content/blog/*.md", {
-  eager: true,
-  query: "?raw",
-  import: "default",
-});
 export const hasWorksSnapshot = __PORTAL_WORKS_SNAPSHOT__ != null;
 const allProjects = resolveWorks(__PORTAL_WORKS_SNAPSHOT__);
 export const momentsSnapshotEnabled = __PORTAL_MOMENTS_SNAPSHOT__ != null;
@@ -50,9 +49,9 @@ interface Metadata {
   draft: boolean;
 }
 
-const authorArticles = blogOrder.map((id): BlogPost => {
-  const source = markdown["../content/blog/" + id + ".md"];
-  if (!source) throw new Error("缺少博客文章：" + id);
+const authorArticles = blogOrder.flatMap((id): BlogPost[] => {
+  if (!Object.hasOwn(__PORTAL_BLOG_AUTHORS__.sources, id)) return [];
+  const source = __PORTAL_BLOG_AUTHORS__.sources[id];
   const parsed = source
     .replace(/\r\n/g, "\n")
     .match(/^---\n([\s\S]+?)\n---\n([\s\S]*)$/);
@@ -63,22 +62,23 @@ const authorArticles = blogOrder.map((id): BlogPost => {
     parsed[2].matchAll(/^## ([^\n]+)\n\n([\s\S]*?)(?=\n## |$)/gm),
     ([, heading, text]): [string, string] => [heading, text.trim()],
   );
-  return {
-    id,
-    title: m.title,
-    date: m.publishedAt,
-    tags: m.tags,
-    category: m.category,
-    cover: m.cover,
-    body,
-    featured: m.featured,
-    draft: m.draft,
-  };
+  return [
+    {
+      id,
+      title: m.title,
+      date: m.publishedAt,
+      tags: m.tags,
+      category: m.category,
+      cover: m.cover,
+      body,
+      featured: m.featured,
+      draft: m.draft,
+    },
+  ];
 });
 
-export const authorPublishedIds = authorArticles
-  .filter((post) => !post.draft)
-  .map((post) => post.id);
+export const authorPublishedIds = __PORTAL_BLOG_AUTHORS__.publishedIds;
+const unchangedAuthorIds = new Set(__PORTAL_BLOG_AUTHORS__.unchanged);
 const postsFromSnapshot = new Map(
   validatedPosts(__PORTAL_BLOG_SNAPSHOT__).map((entry): [string, BlogPost] => {
     const body = markdownSections(entry.markdown);
@@ -96,36 +96,29 @@ const postsFromSnapshot = new Map(
         body,
         featured: entry.featured,
         draft: false,
-        snapshot: {
-          description: entry.description,
-          excerpt: markdownExcerpt(body[0][1]),
-        },
+        ...(!unchangedAuthorIds.has(entry.id)
+          ? {
+              snapshot: {
+                description: entry.description,
+                excerpt: markdownExcerpt(body[0][1]),
+              },
+            }
+          : {}),
       },
     ];
   }),
 );
-const managedIds = publishedManagedIds(__PORTAL_BLOG_SNAPSHOT__);
-const allArticles = authorArticles
-  .filter((post) => !managedIds.has(post.id) || postsFromSnapshot.has(post.id))
-  .map((post) => {
-    const replacement = postsFromSnapshot.get(post.id);
-    if (!replacement) return post;
-    postsFromSnapshot.delete(post.id);
-    // 作者文件复制进候选库后，不以新的模板重画内容完全相同的旧文章。
-    if (
-      !post.draft &&
-      post.title === replacement.title &&
-      post.date === replacement.date &&
-      post.category === replacement.category &&
-      post.cover === replacement.cover &&
-      post.featured === replacement.featured &&
-      JSON.stringify(post.tags) === JSON.stringify(replacement.tags) &&
-      JSON.stringify(post.body) === JSON.stringify(replacement.body)
-    )
-      return post;
-    return replacement;
-  })
-  .concat([...postsFromSnapshot.values()]);
+const fallbackById = new Map(authorArticles.map((post) => [post.id, post]));
+const pinnedOrder = blogOrder.flatMap((id) => {
+  const live = postsFromSnapshot.get(id);
+  if (live) {
+    postsFromSnapshot.delete(id);
+    return [live];
+  }
+  const fallback = fallbackById.get(id);
+  return fallback ? [fallback] : [];
+});
+const allArticles = pinnedOrder.concat([...postsFromSnapshot.values()]);
 
 export const getProjects = () => allProjects;
 export const getProjectBySlug = (slug: string) =>
