@@ -14,7 +14,7 @@
     "check": "astro check",
     "lint": "eslint src/browser src/lib/view.js astro.config.mjs eslint.config.mjs",
     "format:check": "prettier --check astro.config.mjs eslint.config.mjs package.json tsconfig.json src/lib src/types src/components src/content.config.ts",
-    "test": "node --test --experimental-strip-types tests/unit/*.test.ts",
+    "test": "node --test --experimental-strip-types tests/unit/*.test.ts tests/release-snapshots.test.mjs",
     "test:e2e": "python tests/e2e.py",
     "test:visual": "python tests/visual.py",
     "check:content": "python scripts/check.py",

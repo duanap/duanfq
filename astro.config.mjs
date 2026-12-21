@@ -1,33 +1,23 @@
 import { defineConfig } from "astro/config";
 import react from "@astrojs/react";
-import { readFileSync, statSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { readFileSync } from "node:fs";
 import { worksAuthorProjection } from "./scripts/works-author-projection.mjs";
 import { projectAuthorBlog } from "./scripts/blog-author-projection.mjs";
 
-function readSnapshot(file, name, limit = 2 * 1024 * 1024) {
-  if (file == null) return null;
-  if (
-    !isAbsolute(file) ||
-    !statSync(file).isFile() ||
-    statSync(file).size > limit
-  ) {
-    throw new Error("只能使用体积受限的本地" + name + "快照文件");
-  }
-  return JSON.parse(readFileSync(file, "utf-8"));
-}
+import {
+  readBuildSnapshots,
+  forbidProductionAuthorFallback,
+} from "./scripts/release-snapshots.mjs";
 
-const siteSnapshot = readSnapshot(
-  process.env.PORTAL_SITE_SNAPSHOT,
-  "站点设置",
-  64 * 1024,
-);
-const blogSnapshot = readSnapshot(process.env.PORTAL_BLOG_SNAPSHOT, "博客");
-const momentsSnapshot = readSnapshot(
-  process.env.PORTAL_MOMENTS_SNAPSHOT,
-  "朋友圈",
-);
-const worksSnapshot = readSnapshot(process.env.PORTAL_WORKS_SNAPSHOT, "作品");
+const {
+  mode,
+  content: {
+    site: siteSnapshot,
+    blog: blogSnapshot,
+    moments: momentsSnapshot,
+    works: worksSnapshot,
+  },
+} = readBuildSnapshots(process.env);
 
 // 构建端去掉数据库已管理的旧正文，连浏览器脚本也不携带撤回的作者内容。
 const authorMoments = JSON.parse(
@@ -53,6 +43,12 @@ const authorBlog = projectAuthorBlog(
   new URL("./src/content/", import.meta.url),
   blogSnapshot,
 );
+
+forbidProductionAuthorFallback(mode, {
+  blog: authorBlog,
+  moments: fallbackMoments,
+  works: worksAuthors,
+});
 
 export default defineConfig({
   integrations: [react()],
