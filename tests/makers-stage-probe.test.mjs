@@ -8,6 +8,7 @@ const SECRET = "sk_synthetic_local_only_not_a_key";
 const ENV = {
   PORTAL_STAGE_PROBE_ENABLED: "1",
   PORTAL_STAGE_PROBE_TOKEN: TOKEN,
+  PORTAL_STAGE_PROBE_EXPIRES_MS: String(Date.now() + 7 * 60 * 1000),
   PORTAL_STAGE_DB_HOST: HOST,
   DUANFQ_PG_URL: "https://" + HOST + "/rest/v1",
   DUANFQ_PG_SECRET_KEY: SECRET,
@@ -90,5 +91,14 @@ test("anonymous or wrong-token callers cannot trigger an upstream request", asyn
     const response = await entry({ request: new Request(URL, { headers }), env: ENV });
     assert.equal(response.status, 404);
     assert.deepEqual(await response.json(), { error: "not_found" });
+  }
+});
+
+test("probe token expires and cannot be configured as long lived", async () => {
+  const request = new Request(URL, { headers: { "x-portal-probe-token": TOKEN } });
+  const entry = createStageProbe(() => assert.fail("expired upstream call"), "20.20.2");
+  for (const deadline of [undefined, "invalid", String(Date.now() - 1), String(Date.now() + 9 * 60 * 1000)]) {
+    const result = await entry({ request, env: { ...ENV, PORTAL_STAGE_PROBE_EXPIRES_MS: deadline } });
+    assert.equal(result.status, 404);
   }
 });

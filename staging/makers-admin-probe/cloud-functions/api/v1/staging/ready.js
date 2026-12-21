@@ -40,7 +40,11 @@ function binding(env) {
 function operator(request, env) {
   const supplied = request.headers.get("x-portal-probe-token");
   const expected = env?.PORTAL_STAGE_PROBE_TOKEN;
-  return typeof expected === "string" && /^[a-f0-9]{64}$/.test(expected) &&
+  const deadline = env?.PORTAL_STAGE_PROBE_EXPIRES_MS;
+  const expiry = typeof deadline === "string" && /^\d{13}$/.test(deadline) ? Number(deadline) : 0;
+  const remaining = expiry - Date.now();
+  return remaining > 0 && remaining <= 8 * 60 * 1000 &&
+    typeof expected === "string" && /^[a-f0-9]{64}$/.test(expected) &&
     typeof supplied === "string" && /^[a-f0-9]{64}$/.test(supplied) &&
     timingSafeEqual(Buffer.from(supplied, "hex"), Buffer.from(expected, "hex"));
 }
