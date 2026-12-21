@@ -262,7 +262,7 @@ function App() {
       await refresh();
       status(
         task === "publish"
-          ? "已更新 API 发布快照。本地静态站构建需另行接入。"
+          ? "已更新 API 发布快照。静态候选需通过联合发布构建。"
           : task === "withdraw"
             ? "已撤下发布快照"
             : "已删除草稿",

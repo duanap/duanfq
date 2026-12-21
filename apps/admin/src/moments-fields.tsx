@@ -273,6 +273,7 @@ export default function MomentsFields({
         <label>
           原 Markdown 内容
           <textarea
+            aria-label="原 Markdown 内容"
             rows={13}
             value={source}
             onChange={(event) => emit(event.currentTarget.value)}
