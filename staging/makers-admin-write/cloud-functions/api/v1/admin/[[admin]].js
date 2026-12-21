@@ -1,0 +1,138 @@
+import { createCloudStageAdminEntry } from "../../../lib/stage-admin/edge-cloud-stage-admin.js";
+
+const allowedRpc = new Map([
+  ["portal_stage_admin_login_admit_v1", ["p_now"]],
+  [
+    "portal_stage_admin_session_issue_v1",
+    ["p_csrf", "p_digest", "p_expires_at", "p_now"],
+  ],
+  ["portal_admin_session_find_v1", ["p_digest", "p_now"]],
+  ["portal_admin_session_revoke_v1", ["p_digest"]],
+  [
+    "portal_publish_document_v1",
+    ["p_actor", "p_expected_revision", "p_id", "p_now"],
+  ],
+]);
+
+function denied() {
+  return new Response(null, {
+    status: 404,
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex, nofollow, noarchive",
+    },
+  });
+}
+
+async function boundedJson(response) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("missing body");
+  const bytes = new Uint8Array(4096);
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (size + value.byteLength > bytes.length) {
+        void reader.cancel().catch(() => {});
+        throw new Error("response too large");
+      }
+      bytes.set(value, size);
+      size += value.byteLength;
+    }
+    return JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, size)),
+    );
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export function createStageAdminGateway(
+  env,
+  fetcher = fetch,
+  nodeVersion = process.versions.node,
+) {
+  const origin = env?.PORTAL_STAGE_ADMIN_ORIGIN;
+  const host = env?.PORTAL_STAGE_DB_HOST;
+  const key = env?.DUANFQ_PG_SECRET_KEY;
+  const expires = env?.PORTAL_STAGE_ADMIN_EXPIRES_MS;
+  if (
+    env?.PORTAL_STAGE_ADMIN_ENABLED !== "1" ||
+    !nodeVersion.startsWith("20.") ||
+    typeof origin !== "string" ||
+    typeof host !== "string" ||
+    !/^makers-[a-z0-9-]+\.ap-(?:guangzhou|singapore)\.pg\.edgeone\.site$/.test(
+      host,
+    ) ||
+    typeof key !== "string" ||
+    !/^sk_[A-Za-z0-9._=-]{8,512}$/.test(key) ||
+    typeof expires !== "string" ||
+    !/^\d{13}$/.test(expires)
+  )
+    return async () => denied();
+  let endpoint;
+  try {
+    endpoint = new URL(env.DUANFQ_PG_URL);
+    if (
+      endpoint.origin !== `https://${host}` ||
+      endpoint.username ||
+      endpoint.password ||
+      endpoint.search ||
+      endpoint.hash ||
+      !["/rest/v1", "/rest/v1/"].includes(endpoint.pathname)
+    )
+      return async () => denied();
+  } catch {
+    return async () => denied();
+  }
+  return createCloudStageAdminEntry({
+    enabled: true,
+    origin,
+    loginUntil: Number(expires),
+    passwordHash: env.PORTAL_STAGE_ADMIN_PASSWORD_HASH,
+    client: {
+      async rpc(name, args) {
+        const permitted = allowedRpc.get(name);
+        if (
+          !permitted ||
+          Object.keys(args).sort().join(",") !== permitted.join(",")
+        )
+          throw new Error("unexpected RPC");
+        const url = new URL(`/rest/v1/rpc/${name}`, endpoint.origin);
+        const response = await fetcher(url.href, {
+          method: "POST",
+          redirect: "error",
+          cache: "no-store",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: key,
+            Authorization: `Bearer ${key}`,
+          },
+          body: JSON.stringify(args),
+          signal: AbortSignal.timeout(4000),
+        });
+        if (response.redirected) throw new Error("unexpected redirect");
+        const json = await boundedJson(response);
+        if (!response.ok) {
+          return {
+            data: null,
+            error: {
+              code: ["P7101", "P7102"].includes(json?.code)
+                ? json.code
+                : "unavailable",
+            },
+          };
+        }
+        if (Array.isArray(json) || typeof json === "boolean") {
+          return { data: Array.isArray(json) ? json : [json], error: null };
+        }
+        throw new Error("unexpected response");
+      },
+    },
+  });
+}
+
+export function onRequest({ request, env }) {
+  return createStageAdminGateway(env)(request);
+}
