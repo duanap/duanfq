@@ -8,7 +8,7 @@ interface Props { kind: "projects" | "blog" | "updates" | "tags" }
 const { kind } = Astro.props;
 const artKeys = ["board", "cards"];
 const tags=managedSite.home.tags;
-const featured=hasManagedSite ? managedSite.home.featuredWorks.map(getProjectBySlug).filter(Boolean) : getHomeWorks();
+const featured=hasManagedSite ? managedSite.home.featuredWorks.map(getProjectBySlug).filter(work=>work!==undefined) : getHomeWorks();
 const homeLogs=hasManagedSite ? getRecentChangelogs().slice(0,managedSite.home.updates) : getRecentChangelogs();
 const projectIndices=hasManagedSite?managedSite.home.featuredWorks.map(slug=>slugs.indexOf(slug)).filter(index=>index>=0):[0,1];
 const updateIndices=hasManagedSite?[0,1,5,2,3,4].slice(0,managedSite.home.updates):[0,1,5];

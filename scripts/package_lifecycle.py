@@ -94,7 +94,7 @@ def run(web,admin,target):
         if not (ROOT/key).is_file():
             raise ValueError(f"缺少 API 依赖清单：{key}")
     api_files={file.relative_to(ROOT).as_posix():file for file in (ROOT/"apps/api/src").glob("*.ts") if not file.name.endswith(".test.ts")}
-    for key in ("apps/api/package.json","apps/api/tsconfig.json","apps/admin/package.json","package.json","pnpm-lock.yaml","pnpm-workspace.yaml","docs/api.md"):
+    for key in ("apps/api/package.json","apps/api/tsconfig.json","apps/admin/package.json","package.json","pnpm-lock.yaml","pnpm-workspace.yaml","docs/api.md","src/lib/site-contract.ts"):
         api_files[key]=ROOT/key
     SCRATCH.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=SCRATCH,prefix="bundle-check-") as scratch:

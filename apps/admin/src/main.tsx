@@ -1,3 +1,4 @@
+import MomentsFields from "./moments-fields";
 import SiteEditor from "./site-editor";
 import PublishTime from "./publish-time";
 import MediaLibrary from "./media-library";
@@ -99,6 +100,8 @@ function App() {
   const [info, setInfo] = useState({ message: "", error: false });
   const [confirm, setConfirm] = useState<"withdraw" | "delete" | null>(null);
   const [preview, setPreview] = useState(false);
+  const [momentReady, setMomentReady] = useState(false);
+  const publishingBlocked = tab === "moment" && !momentReady;
   const [workFilters, setWorkFilters] = useState({
     project: "",
     version: "",
@@ -249,7 +252,7 @@ function App() {
     setHistory(data);
   }
   async function publish(task: "publish" | "withdraw" | "delete") {
-    if (!entry || changed) return;
+    if (!entry || changed || (task === "publish" && publishingBlocked)) return;
     await action(async () => {
       await write(`/content/${entry.id}/${task}`, "POST", {
         revision: entry.revision,
@@ -559,7 +562,15 @@ function App() {
                     }
                   />
                 </label>
-                {isWorksKind(tab) ? (
+                {tab === "moment" ? (
+                  <MomentsFields
+                    key={entry?.id ?? "new-moment"}
+                    value={form.markdown}
+                    onChange={(markdown) => setForm({ ...form, markdown })}
+                    disabled={busy}
+                    onValidityChange={setMomentReady}
+                  />
+                ) : isWorksKind(tab) ? (
                   <WorksFields
                     key={tab}
                     kind={tab}
@@ -619,7 +630,7 @@ function App() {
                   {entry && (
                     <>
                       <button
-                        disabled={busy || changed}
+                        disabled={busy || changed || publishingBlocked}
                         type="button"
                         onClick={() => void publish("publish")}
                       >
@@ -656,7 +667,7 @@ function App() {
                 key={entry.id}
                 id={entry.id}
                 revision={entry.revision}
-                dirty={changed}
+                dirty={changed || publishingBlocked}
                 csrf={csrf}
                 request={request}
                 onUnauthorized={() => setCsrf(null)}
