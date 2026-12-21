@@ -161,6 +161,7 @@ def must_fail(action,error):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--inputs-only",action="store_true",help="只验证 Python 合同，不运行 Astro 或浏览器")
+    parser.add_argument("--static-only",action="store_true",help="只执行真实两模式静态构建，不重复浏览器")
     options=parser.parse_args()
     scratch=ROOT/"test-results"
     scratch.mkdir(exist_ok=True)
@@ -215,7 +216,14 @@ def main():
                 body=file.read_bytes()
                 assert b"private-draft-sentinel-930" not in body,file
                 assert b"unpublished.example.test" not in body,file
-        browse(database,out,temp)
+        production_out=temp/"production-rehearsal-output"
+        released=build_candidate(database,production_out,node=NODE,live=True,mode="production")
+        assert released["manifest"]["mode"]=="production"
+        assert released["manifest"]["contentRevision"]==actual["manifest"]["contentRevision"]
+        assert released["manifest"]["snapshots"]==actual["manifest"]["snapshots"]
+        assert tree_digest(production_out)==tree_digest(out)
+        if not options.static_only:
+            browse(database,out,temp)
         previous=tree_digest(out)
         write("bad",database)
         try:
@@ -226,7 +234,8 @@ def main():
             raise AssertionError("不合法博客应拦截联合构建")
         assert not (temp/"blocked").exists()
         assert previous==tree_digest(out)
-        print("同一 SQLite 的博客/朋友圈/作品日志/站点设置联合构建、真实浏览器联动及失败保留旧候选，通过。")
+        print("同一 SQLite 的严格预览与严格生产模式产物逐文件摘要一致，失败保留旧候选。"+
+              ("本次仅静态验证，不含浏览器。" if options.static_only else "真实浏览器联动通过。"))
 
 
 if __name__=="__main__":
