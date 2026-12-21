@@ -9,7 +9,8 @@ import type {
   SiteConfig,
 } from "../types/content";
 import projectsJson from "../content/projects.json";
-import momentsJson from "../content/moments.json";
+
+import { selectPublishedMoments } from "./published-moments";
 import linkGroupsJson from "../content/linkGroups.json";
 import blogOrder from "../content/blogOrder.json";
 import {
@@ -20,6 +21,9 @@ import {
 } from "./published-blog";
 
 declare const __PORTAL_BLOG_SNAPSHOT__: unknown;
+declare const __PORTAL_MOMENTS_SNAPSHOT__: unknown;
+declare const __PORTAL_MOMENTS_AUTHOR_ORDER__: string[];
+declare const __PORTAL_MOMENTS_AUTHOR_FALLBACK__: Moment[];
 
 const markdown = import.meta.glob<string>("../content/blog/*.md", {
   eager: true,
@@ -27,7 +31,12 @@ const markdown = import.meta.glob<string>("../content/blog/*.md", {
   import: "default",
 });
 const allProjects = projectsJson as Project[];
-const allMoments: Moment[] = momentsJson;
+export const momentsSnapshotEnabled = __PORTAL_MOMENTS_SNAPSHOT__ != null;
+const allMoments: Moment[] = selectPublishedMoments(
+  __PORTAL_MOMENTS_SNAPSHOT__,
+  __PORTAL_MOMENTS_AUTHOR_FALLBACK__,
+  __PORTAL_MOMENTS_AUTHOR_ORDER__,
+);
 const linkGroups: LinkCategory[] = linkGroupsJson;
 interface Metadata {
   title: string;

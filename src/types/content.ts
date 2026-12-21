@@ -35,6 +35,7 @@ export interface Moment {
   text: string;
   tags: Tag[];
   photos: string[];
+  cover?: string;
   likes: number;
 }
 export interface LinkItem {

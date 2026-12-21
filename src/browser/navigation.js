@@ -34,7 +34,7 @@ function doSearch(s){
  const results=[
  ['作品',join(projects,(p,i)=>match(...p,workNames[i])?link(inWork(i),p[0]+' · '+workNames[i],'row'):'')],
  ['博客',join(articles,a=>match(a.title,a.tags,a.body)?link('blog/'+a.id,esc(a.title),'row'):'')],
- ['朋友圈',join(moments,a=>match(a.text,a.tags)?link(social+'/'+a.id,a.text,'row'):'')],
+ ['朋友圈',join(moments,a=>match(a.text,a.tags)?link(social+'/'+a.id,esc(a.text),'row'):'')],
  ['好站',join(groups,([cat,sites])=>join(sites,([n,d,h])=>match(cat,n,d)?ext('https://'+h,n+' · '+d,'row'):''))]]
  $('#results').innerHTML=join(results,([k,v])=>v?'<h4>'+k+'</h4>'+v:'')||'<p>没有找到相关内容，换个关键词试试。</p>'
 }
@@ -97,7 +97,8 @@ function render(restore=false){
  bindLiveInteractions(view,route)
  window.bindPanes?.()
  active(section);document.title=(title?title+' · ':'')+siteTitle+' '+versionLabel
- if(like)like.ariaPressed=get('like')||'false'
+ if(like&&!like.dataset.action)like.ariaPressed=get('like')||'false'
+ if(like?.dataset.action&&!route)bindLiveInteractions(like.closest('.moment'),route)
  showMini()
  if(!restore)history.replaceState({from:old,local:!!old,path:current},'')
  const pos=restore||Object.values(last).includes(current)&&old.startsWith('activity/')&&route!==old.split('?')[0]?offsets.get(current)||0:0
@@ -146,7 +147,16 @@ document.addEventListener('click',e=>{
  return;
  }
  if(target.dataset.go){
- if(target.closest('.moment'))return target.dataset.go==='窗边'?zoom(moments[0].photos,0):visit(social)
+ if(target.closest('.moment')){
+  const homeAction=target.dataset.go;
+  if(homeAction.startsWith('moment-open:'))return visit(social+'/'+homeAction.slice('moment-open:'.length))
+  if(homeAction.startsWith('moment-photo:')){
+   const item=moments.find(entry=>entry.id===homeAction.slice('moment-photo:'.length))
+   if(item?.photos.length)return zoom(item.photos,Math.max(0,item.photos.indexOf(item.cover)))
+   return
+  }
+  return homeAction==='窗边'?zoom(moments[0].photos,0):visit(social)
+ }
  if(target.dataset.go==='更新日志')return modal('更新日志',join([0,1,5],i=>link(inWork(i)+'?release=1',projects[i][0]+' · '+projects[i][2],'row')))
  return gotoHomeAction(target.dataset.go)
  }

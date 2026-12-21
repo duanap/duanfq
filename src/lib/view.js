@@ -157,7 +157,7 @@ export function makeView({
           (isBlog ? "blog/" : social + "/") + a.id,
           (isBlog ? "" : img(a.photos[0] || "ocean")) +
             "<span>" +
-            (isBlog ? esc(a.title) : a.title) +
+            esc(a.title) +
             "</span>" +
             (isBlog ? "" : "<small>" + a.date.slice(5) + "</small>"),
           "featured",
@@ -194,7 +194,7 @@ export function makeView({
   }
   function moment(a) {
     const replies = liveInteractions ? [] : responses(a.id);
-    return `<article class="glass pane status"><div class="author">${img("leaf")}<b>duanfq</b> <time>${dateText(a.date)}</time></div><p>${a.text}</p>
+    return `<article class="glass pane status"><div class="author">${img("leaf")}<b>duanfq</b> <time>${dateText(a.date)}</time></div><p>${esc(a.text).replaceAll("\n", "<br>")}</p>
  <div class="photos">${join(a.photos, (name, j) => btn("zoom:" + a.id + ":" + j, img(name, a.title + " " + (j + 1))))}</div>
  <div class="reaction">${btn("share:" + social + "/" + a.id, icon("share"), "", "分享动态")}<span data-love="${a.id}">${love(a.id)}</span>${btn("reply:" + a.id, icon("comment") + "<span>" + (liveInteractions ? "—" : replies.length) + "</span>", "", "评论")}</div>
  <div id="reply-${a.id}" hidden class="discussion"><div>${join(replies, (r) => "<p>我 · " + esc(r) + "</p>")}</div><form data-id="${a.id}"><input required maxlength="200" placeholder="写条评论，仅在本机保存" aria-label="评论内容"><button class="pill">保存</button></form></div></article>`;

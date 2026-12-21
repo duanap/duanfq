@@ -34,7 +34,7 @@ function clock(){
 }
 clock();setInterval(clock,60000);refresh()
 const like=$('#like')
-if(like)like.ariaPressed=get('like')||'false'
+if(like&&!like.dataset.action)like.ariaPressed=get('like')||'false'
 const dlg=$('dialog'),page=$('#page')
 function active(n){all('nav button').forEach(b=>{if(b.dataset.go===n)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')})}
 const songs=musicTracks.map(track=>track.title),audio=new Audio(),seek=$('.player input'),buttons=all('.controls button')
