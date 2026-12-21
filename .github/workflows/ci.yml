@@ -8,11 +8,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: portal-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
-    name: 静态检查与 V1.4 视觉回归
+    name: 前端工程与 V1.4 视觉回归
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,25 +24,41 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 22.23.4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: 检查版本、更新日志、脚本与资源
-        run: python scripts/check.py
-      - name: 准备中文字体和浏览器测试环境
+      - name: 安装锁定依赖
+        run: corepack pnpm install --frozen-lockfile
+      - name: 内容、格式、类型与单元检查
+        run: |
+          corepack pnpm check:content
+          corepack pnpm lint
+          corepack pnpm format:check
+          corepack pnpm check
+          corepack pnpm test
+      - name: 构建并独立验包
+        run: |
+          corepack pnpm build
+          corepack pnpm check:package
+      - name: 浏览器和中文字体
         run: |
           sudo apt-get update
           sudo apt-get install -y fonts-noto-cjk
           python -m pip install -r tests/requirements.txt
           python -m playwright install --with-deps chromium
-      - name: 对比八页双端深浅主题
-        run: python tests/visual.py
-      - name: 保存失败画面
+      - name: 真实交互和八页双端深浅主题
+        run: |
+          corepack pnpm test:e2e
+          corepack pnpm test:visual
+      - name: 保存失败截图
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: visual-diffs
-          path: test-results/
+          path: |
+            test-results/visual/**/metrics.json
+            test-results/visual/**/*-diff.png
+            test-results/visual/**/error.txt
           if-no-files-found: ignore
           retention-days: 5
