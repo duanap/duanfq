@@ -142,19 +142,26 @@ def check_browser(browser):
     expect(page.get_by_role("status")).to_contain_text("已恢复")
     expect(page.get_by_label("Markdown 内容")).to_have_value("# 浏览器预览\n\n**第一版**")
     assert page.request.get(detail).json()["data"]["markdown"] == "第二版"
+    planner=page.get_by_role("region",name="定时发布")
+    date=page.evaluate("""() => {const d=new Date(Date.now()+1200000);const h=(n)=>String(n).padStart(2,'0');return d.getFullYear()+'-'+h(d.getMonth()+1)+'-'+h(d.getDate())+'T'+h(d.getHours())+':'+h(d.getMinutes());}""")
+    planner.get_by_label("日期与时间").fill(date)
+    planner.get_by_role("button",name="保存计划").click()
+    expect(planner.get_by_role("status")).to_contain_text("定时发布已保存")
+    planner.get_by_role("button",name="取消计划").click()
+    expect(planner.get_by_role("status")).to_contain_text("已取消定时发布")
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
     page.get_by_role("button", name="下架", exact=True).click()
     page.get_by_role("button", name="确认", exact=True).click()
-    expect(page.get_by_role("status")).to_contain_text("已撤下")
+    expect(page.locator(".admin > [role=status]")).to_contain_text("已撤下")
     assert page.request.get(detail).status == 404
     page.get_by_role("button", name="删除", exact=True).click()
     page.get_by_role("button", name="确认", exact=True).click()
-    expect(page.get_by_role("status")).to_contain_text("已删除")
+    expect(page.locator(".admin > [role=status]")).to_contain_text("已删除")
     page.get_by_role("button", name="退出登录").click()
     expect(page.get_by_role("button", name="登录", exact=True)).to_be_visible()
     assert not errors, errors
-    print("管理端生产静态包：登录→预览→存草稿→刷新→发布→访客审核→媒体上传与预览→恢复历史→手机下架→删除→退出，通过。")
+    print("管理端生产静态包：登录→预览→存草稿→刷新→发布→访客审核→媒体上传与预览→恢复历史→计划与取消→手机下架→删除→退出，通过。")
     context.close()
 
 

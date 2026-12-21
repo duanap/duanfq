@@ -1,3 +1,4 @@
+import { publicationSchedule, scheduleMigration } from "./schedule.ts";
 import { createMediaIndex, mediaMigration } from "./media.ts";
 import { DatabaseSync } from "node:sqlite";
 import { isAbsolute } from "node:path";
@@ -87,10 +88,11 @@ export function openStore(path: string) {
       const version = Number(
         db.prepare("PRAGMA user_version").get()?.user_version,
       );
-      if (version > 3) throw new Error("数据库版本较新，安全停止");
+      if (version > 4) throw new Error("数据库版本较新，安全停止");
       if (version === 0) db.exec(migrationOne);
       if (version < 2) db.exec(interactionMigration);
       if (version < 3) db.exec(mediaMigration);
+      if (version < 4) db.exec(scheduleMigration);
     });
   } catch (error) {
     db.close();
@@ -135,7 +137,29 @@ export function openStore(path: string) {
       throw error;
     }
   }
+  function publishRow(id: number, rev: number, admin: number, now: number) {
+    const row = active(id, rev);
+    const existing = db
+      .prepare("SELECT revision FROM published WHERE document_id=?")
+      .get(id);
+    if (existing?.revision === rev) return;
+    db.prepare(
+      "INSERT INTO published VALUES(?,?,?,?,?,?,?) ON CONFLICT(document_id) DO UPDATE SET slug=excluded.slug,title=excluded.title,markdown=excluded.markdown,revision=excluded.revision,published_at=excluded.published_at",
+    ).run(id, row.kind, row.slug, row.title, row.markdown, rev, now);
+    db.prepare(
+      "INSERT INTO publication_events(document_id,revision,action,occurred_at) VALUES(?,?,?,?)",
+    ).run(id, rev, "publish", now);
+    audit(admin, "publish", id, now);
+  }
+  const schedule = publicationSchedule(
+    db,
+    contentWrite,
+    active,
+    publishRow,
+    audit,
+  );
   return {
+    schedule,
     interactions: openInteractions(db, transaction),
     media: createMediaIndex(db, transaction),
     close: () => db.close(),
@@ -270,23 +294,11 @@ export function openStore(path: string) {
         return next;
       }),
     publish: (id: number, rev: number, admin: number, now: number) =>
-      contentWrite(() => {
-        const row = active(id, rev);
-        const existing = db
-          .prepare("SELECT revision FROM published WHERE document_id=?")
-          .get(id);
-        if (existing?.revision === rev) return;
-        db.prepare(
-          "INSERT INTO published VALUES(?,?,?,?,?,?,?) ON CONFLICT(document_id) DO UPDATE SET slug=excluded.slug,title=excluded.title,markdown=excluded.markdown,revision=excluded.revision,published_at=excluded.published_at",
-        ).run(id, row.kind, row.slug, row.title, row.markdown, rev, now);
-        db.prepare(
-          "INSERT INTO publication_events(document_id,revision,action,occurred_at) VALUES(?,?,?,?)",
-        ).run(id, rev, "publish", now);
-        audit(admin, "publish", id, now);
-      }),
+      contentWrite(() => publishRow(id, rev, admin, now)),
     withdraw: (id: number, rev: number, admin: number, now: number) =>
       contentWrite(() => {
         active(id, rev);
+        schedule.cancelDocument(id, admin, now);
         if (
           !db.prepare("DELETE FROM published WHERE document_id=?").run(id)
             .changes
@@ -300,6 +312,7 @@ export function openStore(path: string) {
     deleteDraft: (id: number, rev: number, admin: number, now: number) =>
       contentWrite(() => {
         active(id, rev);
+        schedule.cancelDocument(id, admin, now);
         const changes = db
           .prepare("DELETE FROM published WHERE document_id=?")
           .run(id).changes;

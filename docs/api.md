@@ -31,3 +31,7 @@
 - POST /api/v1/admin/media：以真实图片字节上传，图像最大 8 MiB，JPEG/PNG/WebP/AVIF/GIF。先验证格式和解码范围，再重新编码生成去除元数据的安全副本。
 - GET /api/v1/admin/media、PATCH /api/v1/admin/media/:id、GET /api/v1/admin/media/:id/preview：搜索图片、编辑说明和分类、授权预览。原始文件与产物分开，原文件不由 HTTP 提供。
 - PUT /api/v1/admin/media/:id/visibility 与 GET /api/v1/media/:id：经管理员公开后才能匿名读取。仍有引用的图片不能撤下。当前仅实现本地存储，不依赖在线图床，未实现物理删除、MP3 上传或图床容灾验收。
+
+## 定时发布
+
+GET/POST /api/v1/admin/content/:id/schedule：读计划，或按 UTC 毫秒传入 runAt 和已保存的 revision，替换该内容的现有待执行计划。DELETE 同路径下 /:job 取消。服务启动与每 15 秒消费到期任务，同一事务更新已发布快照及任务状态，修订变动后保持未发布并标记过期。执行阶段只更新 API 数据库快照，不直接切换静态站。

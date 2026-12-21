@@ -25,7 +25,9 @@ try {
       process.env.PORTAL_MEDIA ?? join(dirname(path), "media"),
     ),
   });
+  let worker: ReturnType<typeof setInterval> | undefined;
   app.addHook("onClose", () => {
+    if (worker) clearInterval(worker);
     store.close();
   });
   for (const signal of ["SIGTERM", "SIGINT"] as const)
@@ -35,6 +37,15 @@ try {
       });
     });
   await app.listen({ host: "127.0.0.1", port });
+  const sweep = () => {
+    try {
+      store.schedule.sweep(Date.now());
+    } catch {
+      app.log.error("处理定时发布队列失败；等待数据库恢复");
+    }
+  };
+  sweep();
+  worker = setInterval(sweep, 15_000).unref();
 } catch (error) {
   store.close();
   throw error;

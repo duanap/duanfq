@@ -1,3 +1,4 @@
+import PublishTime from "./publish-time";
 import MediaLibrary from "./media-library";
 import Moderation from "./moderation";
 import { useEffect, useState } from "react";
@@ -543,6 +544,17 @@ function App() {
                 </div>
               </fieldset>
             </form>
+            {entry && (
+              <PublishTime
+                key={entry.id}
+                id={entry.id}
+                revision={entry.revision}
+                dirty={changed}
+                csrf={csrf}
+                request={request}
+                onUnauthorized={() => setCsrf(null)}
+              />
+            )}
             {confirm && (
               <section className="confirmation" aria-label="确认操作">
                 <p>
