@@ -217,12 +217,47 @@ export function openStore(path: string) {
         { administratorId: number; csrf: string } | undefined,
     removeSession: (digest: string) =>
       db.prepare("DELETE FROM sessions WHERE token_digest=?").run(digest),
-    drafts: (kind: Kind, limit: number, offset: number) =>
-      db
+    drafts: (
+      kind: Kind,
+      limit: number,
+      offset: number,
+      filter: {
+        project?: string;
+        version?: string;
+        order?: "updated" | "date";
+      } = {},
+    ) => {
+      if (
+        kind !== "project-changelog" ||
+        (!filter.project && !filter.version && filter.order !== "date")
+      ) {
+        return db
+          .prepare(
+            `SELECT ${selectEntry} FROM documents WHERE kind=? AND deleted_at IS NULL ORDER BY updated_at DESC,id DESC LIMIT ? OFFSET ?`,
+          )
+          .all(kind, limit, offset) as unknown as Entry[];
+      }
+      const order =
+        filter.order === "date"
+          ? "CASE WHEN json_valid(markdown) THEN json_extract(markdown,'$.date') END DESC,"
+          : "";
+      return db
         .prepare(
-          `SELECT ${selectEntry} FROM documents WHERE kind=? AND deleted_at IS NULL ORDER BY updated_at DESC,id DESC LIMIT ? OFFSET ?`,
+          `SELECT ${selectEntry} FROM documents WHERE kind=? AND deleted_at IS NULL
+        AND (? IS NULL OR (CASE WHEN json_valid(markdown) THEN json_extract(markdown,'$.project') END)=?)
+        AND (? IS NULL OR (CASE WHEN json_valid(markdown) THEN json_extract(markdown,'$.version') END)=?)
+        ORDER BY ${order}updated_at DESC,id DESC LIMIT ? OFFSET ?`,
         )
-        .all(kind, limit, offset) as unknown as Entry[],
+        .all(
+          kind,
+          filter.project ?? null,
+          filter.project ?? null,
+          filter.version ?? null,
+          filter.version ?? null,
+          limit,
+          offset,
+        ) as unknown as Entry[];
+    },
     entry,
     history: (id: number) =>
       db

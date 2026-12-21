@@ -47,11 +47,27 @@ const pageQuery = object(
   },
   ["kind"],
 );
+const adminPageQuery = object(
+  {
+    kind: enumKind,
+    page: { ...positive, maximum: 10000 },
+    limit: { ...positive, maximum: 50 },
+    project: slug,
+    version: { type: "string", minLength: 1, maxLength: 80 },
+    order: { enum: ["updated", "date"] },
+  },
+  ["kind"],
+);
 const idParams = object({ id: positive });
 const idRevision = object({ revision: positive });
 const editFields = object({ ...fields, revision: positive });
 const createFields = object({ ...fields, kind: enumKind });
 type Page = { kind: Kind; page?: number; limit?: number };
+type AdminPage = Page & {
+  project?: string;
+  version?: string;
+  order?: "updated" | "date";
+};
 type ById = { id: number };
 type Revision = { revision: number };
 type WithEdit = Omit<ContentInput, "kind"> & Revision;
@@ -279,14 +295,25 @@ export async function makeApp({
         });
         return reply.code(204).send();
       });
-      router.get<{ Querystring: Page }>(
+      router.get<{ Querystring: AdminPage }>(
         "/content",
-        { schema: { querystring: pageQuery } },
+        { schema: { querystring: adminPageQuery } },
         async (request) => {
           auth(request);
-          const { kind, page: num = 1, limit = 20 } = request.query;
+          const {
+            kind,
+            page: num = 1,
+            limit = 20,
+            project,
+            version,
+            order,
+          } = request.query;
           return page(
-            store.drafts(kind, limit + 1, (num - 1) * limit),
+            store.drafts(kind, limit + 1, (num - 1) * limit, {
+              project,
+              version,
+              order,
+            }),
             num,
             limit,
           );

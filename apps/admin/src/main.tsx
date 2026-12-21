@@ -6,6 +6,10 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import ReactMarkdown from "react-markdown";
+import WorksFields, {
+  isWorksKind,
+  preparedWorksMarkdown,
+} from "./works-fields";
 import "./style.css";
 
 const kinds = [
@@ -95,6 +99,15 @@ function App() {
   const [info, setInfo] = useState({ message: "", error: false });
   const [confirm, setConfirm] = useState<"withdraw" | "delete" | null>(null);
   const [preview, setPreview] = useState(false);
+  const [workFilters, setWorkFilters] = useState({
+    project: "",
+    version: "",
+    order: "",
+  });
+  const query = new URLSearchParams({ kind: tab, page: String(page) });
+  if (tab === "project-changelog")
+    for (const [k, v] of Object.entries(workFilters)) if (v) query.set(k, v);
+  const listQuery = "/content?" + query.toString();
   const changed = entry
     ? form.title !== entry.title ||
       form.slug !== entry.slug ||
@@ -125,7 +138,7 @@ function App() {
   useEffect(() => {
     if (!csrf || moderation || media || siteSettings) return;
     let active = true;
-    request<List<Article>>(`/content?kind=${tab}&page=${page}`)
+    request<List<Article>>(listQuery)
       .then((result) => {
         if (active) {
           setData(result.data);
@@ -138,7 +151,7 @@ function App() {
     return () => {
       active = false;
     };
-  }, [tab, page, csrf, moderation, media, siteSettings]);
+  }, [listQuery, csrf, moderation, media, siteSettings]);
 
   function reset(state?: Article) {
     setEntry(state ?? null);
@@ -181,9 +194,7 @@ function App() {
     }
   }
   async function refresh() {
-    const result = await request<List<Article>>(
-      `/content?kind=${tab}&page=${page}`,
-    );
+    const result = await request<List<Article>>(listQuery);
     setData(result.data);
     setMore(result.pagination.hasMore);
   }
@@ -210,13 +221,19 @@ function App() {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     await action(async () => {
+      const draft = isWorksKind(tab)
+        ? {
+            ...form,
+            markdown: preparedWorksMarkdown(tab, form.title, form.markdown),
+          }
+        : form;
       const result = entry
         ? await write<{ data: Article }>(`/content/${entry.id}`, "PATCH", {
-            ...form,
+            ...draft,
             revision: entry.revision,
           })
         : await write<{ data: Article }>("/content", "POST", {
-            ...form,
+            ...draft,
             kind: tab,
           });
       reset(result.data);
@@ -412,6 +429,51 @@ function App() {
       ) : (
         <div className="workspace">
           <section className="entries" aria-label="草稿列表">
+            {tab === "project-changelog" && (
+              <form
+                aria-label="作品日志筛选"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const fields = new FormData(event.currentTarget);
+                  setPage(1);
+                  setWorkFilters({
+                    project: String(fields.get("project") ?? "").trim(),
+                    version: String(fields.get("version") ?? "").trim(),
+                    order: String(fields.get("order") ?? ""),
+                  });
+                }}
+              >
+                <label>
+                  按所属作品筛选
+                  <input
+                    name="project"
+                    maxLength={96}
+                    pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+                  />
+                </label>
+                <label>
+                  按更新版本筛选
+                  <input name="version" maxLength={80} />
+                </label>
+                <label>
+                  日志排序方式
+                  <select name="order">
+                    <option value="">按最近编辑</option>
+                    <option value="date">按发布日期</option>
+                  </select>
+                </label>
+                <button type="submit">筛选日志</button>
+                <button
+                  type="reset"
+                  onClick={() => {
+                    setPage(1);
+                    setWorkFilters({ project: "", version: "", order: "" });
+                  }}
+                >
+                  清除筛选
+                </button>
+              </form>
+            )}
             <button
               type="button"
               disabled={busy}
@@ -490,49 +552,61 @@ function App() {
                     required
                     pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
                     maxLength={96}
+                    readOnly={Boolean(entry && isWorksKind(tab))}
                     value={form.slug}
                     onChange={(event) =>
                       setForm({ ...form, slug: event.currentTarget.value })
                     }
                   />
                 </label>
-                <div className="actions">
-                  <button
-                    type="button"
-                    aria-pressed={!preview}
-                    onClick={() => setPreview(false)}
-                  >
-                    编辑 Markdown
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={preview}
-                    onClick={() => setPreview(true)}
-                  >
-                    预览
-                  </button>
-                </div>
-                {preview ? (
-                  <article className="preview">
-                    <ReactMarkdown skipHtml disallowedElements={["img"]}>
-                      {form.markdown}
-                    </ReactMarkdown>
-                  </article>
+                {isWorksKind(tab) ? (
+                  <WorksFields
+                    key={tab}
+                    kind={tab}
+                    raw={form.markdown}
+                    onChange={(markdown) => setForm({ ...form, markdown })}
+                  />
                 ) : (
-                  <label>
-                    Markdown 内容
-                    <textarea
-                      maxLength={65536}
-                      rows={13}
-                      value={form.markdown}
-                      onChange={(event) =>
-                        setForm({
-                          ...form,
-                          markdown: event.currentTarget.value,
-                        })
-                      }
-                    />
-                  </label>
+                  <>
+                    <div className="actions">
+                      <button
+                        type="button"
+                        aria-pressed={!preview}
+                        onClick={() => setPreview(false)}
+                      >
+                        编辑 Markdown
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={preview}
+                        onClick={() => setPreview(true)}
+                      >
+                        预览
+                      </button>
+                    </div>
+                    {preview ? (
+                      <article className="preview">
+                        <ReactMarkdown skipHtml disallowedElements={["img"]}>
+                          {form.markdown}
+                        </ReactMarkdown>
+                      </article>
+                    ) : (
+                      <label>
+                        Markdown 内容
+                        <textarea
+                          maxLength={65536}
+                          rows={13}
+                          value={form.markdown}
+                          onChange={(event) =>
+                            setForm({
+                              ...form,
+                              markdown: event.currentTarget.value,
+                            })
+                          }
+                        />
+                      </label>
+                    )}
+                  </>
                 )}
                 <div className="actions">
                   <button

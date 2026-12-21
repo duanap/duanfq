@@ -16,7 +16,7 @@ python -B scripts/works_publish.py build-candidate --database /absolute/works.sq
 - 作品使用公开 slug，作者旧日志使用稳定 ID（如 polytour-update-1）。原 /works/polytour/?release=1 仍可展开原日志；首页使用稳定 ID（如 /works/polytour/?release=polytour-update-1），新增或重排时不会指向别条。已公开过的链接和作者旧锚点不可随编辑替换。
 - 只从 published 读公开修订，结合已发布历史判断撤下内容，不从旧作者文件把作品或日志带回。隐藏作品关联的日志不入公开输出。发布数量、URL、画廊键和类型受限。无法对账或构建失败时不替换旧候选。
 - 作品卡片、详情、首页作品和首页日志共用同一快照。启用 /works 目录可单独设置；前四个原有作品保持目录入口，另外两个保留直接访问及搜索。聚合列表按每条日志显式精选顺序生成，不重复维护首页副本。
-- 后台当前使用已有的作品/更新日志草稿工作流。作品标题字段是中文/展示名称，正文存结构化 JSON（其规范由 scripts/works_publish.py 的字段列表约束）；日志的后台标题字段是更新标题。通用后台的草稿、修订、撤下和定时发布继续可用，静态候选单独构建。
+- 后台有独立的作品与更新日志表单。可填写作品参数、画廊键、发布日期、SEO、首页精选、发布版本、排序及关联日志；无须手动写 JSON。已有引用的 ID 首次保存后锁定；底层沿用项目通用草稿、修订、撤下和定时发布。更新日志可用所属作品链接标识、版本号过滤及按发布日期排序，查询发生于 SQLite 分页之前。静态候选单独构建。
 - 现有仓库单双主题资源按键选择，暂不接受任意图像 URL、外部抓取或未经验证的正式图床。Markdown 详情使用安全渲染；正文 HTML 不执行。未真实接触 GitHub Release、正式媒体、服务器或线上站点。
 
 ## 验收
@@ -28,3 +28,7 @@ python -B scripts/works_publish.py build-candidate --database /absolute/works.sq
 3. Chromium 回环实测作品列表和筛选、原日志数字锚、新稳定日志从首页跳转、缩略图及放大、作品可编辑参数、站点地图随下架变化、390px 单列且不横向溢出，以及字面 HTML 不执行。
 4. 实际制造隔离 Astro 构建失败、验证旧候选的逐文件哈希不变。发布不安全 URL 被拒绝。下架后不会被作者文件复活。
 5. 真机、全部严格视觉矩阵、正式媒体和正式部署不是本次验收项。
+
+## 管理端补验
+
+现有隔离 API/React 测试夹具上，pnpm --filter @duanfq/portal-admin build 后执行 python -B tests/works-admin-e2e.py。真实浏览器填写结构化项目和日志，自定义字段进入公库，草稿公共 404，实际 SQLite 过滤、排序及清除通过。
