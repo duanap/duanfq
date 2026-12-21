@@ -7,6 +7,12 @@
 - `scripts/pg-migration/makers-stage-probe-v1.sql` 仅定义一个合成只读 RPC。云库已用官方托管 SQL 验证实际 `SELECT`、探针标记、服务端角色可用且匿名/普通登录角色无执行权限；未导入真实内容，也未应用业务迁移。
 - `staging/makers-admin-probe/` 是无管理界面、无真实内容、无业务写入的 Node 20 同源探针。Preview 下需显式开启、运营临时令牌、严格符合数据库绑定域名；不返回密钥、主机、标记或上游错误。仅允许预先验证的测试后台直传 Preview，不允许 Production，不使用非本次项目资源。
 - 本机定向：`node --test tests/makers-stage-probe.test.mjs`。它不是全量门户、实机手机或 V1.4 像素验收。上一节 CLI 状态属于历史观察，已不阻塞后续接入。
+## 首个线上预览收据
+
+- 候选源码提交 `46605710b67c558ef36f36fdb76c3fac175d13b0`，三文件 ZIP 2,296 字节，SHA-256 `d459cd0edc3e388cc71b76c9311235b2ade6ac0ec70d7965226bba6ea01d1a57`。正式安装模式不使用这个探针。
+- Makers 后台测试项目已回查 **Success / Preview / UsedInProd=false**。前台零部署；未改正式域名、账户、图床、正式项目配置或数据库。运营探针令牌仅设置于测试 Preview，没有放入制品、Git 或验收收据。
+- Node 20.20.2 本机定向 5/5，并在隔离云库核验合成 RPC 和执行权限。暂未进行真实后台登录、业务数据写入、博客发布、图片上传、实机手机或全站视觉验收。
+- 默认预览裸地址实际返回平台 401。使用官方 [Makers SDK deployments.wait](https://pages.edgeone.ai/document/deployment) 已获得同一部署的正式时效预览地址，仅在验证进程内保留；[默认域名访问说明](https://makers.edgeone.link/document/domain-overview)说明时效为三小时。Windows 在 TLS 握手阶段超时；未取得函数 HTTP 响应。不要把控制面成功作云函数与数据库的端到端通过，也不为绕开访问限制绑定域名或关闭保护。可在原授权控制台该条部署的「预览」打开新链接。
 ## 早期 CLI 观测
 
 - 官方新版 Makers CLI 1.0.2 可在本机隔离缓存运行，`whoami` 退出 0；只读 `workspace list` / `project list` 退出 1，未确认门户独立项目、实际账号配额或目标数据库。浏览器连接本轮超时。不能据此判断该账号未获批、额度耗尽或没有访问权限。
