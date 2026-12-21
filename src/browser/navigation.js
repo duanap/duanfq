@@ -1,3 +1,5 @@
+import { liveInteractions } from '../lib/live-mode';
+import { attachFriendApplication, bindLiveInteractions, showLiveDiscussion, toggleLiveReaction } from './live-interactions';
 import { $, all } from './dom';
 import { icon } from '../lib/icons';
 import { get, save } from '../lib/storage';
@@ -90,6 +92,7 @@ function render(restore=false){
   const {html,title,focus}=rendered;
   ({section,activeArticle,activeWork}=rendered);
  view.innerHTML=html
+ bindLiveInteractions(view,route)
  window.bindPanes?.()
  active(section);document.title=(title?title+' · ':'')+'duanfq · 个人门户 '+versionLabel
  like.ariaPressed=get('like')||'false'
@@ -162,10 +165,11 @@ document.addEventListener('click',e=>{
  $('.calbox').innerHTML=calendar(route.startsWith(blogPath)?articles:moments)
  }
  if(cmd==='love'){
+ if(liveInteractions){void toggleLiveReaction(target,v);return}
  const key=heartKey(v)
  save(key,get(key)!=='true');target.parentElement.innerHTML=love(v)
  }
- if(cmd==='reply'){const area=$('#reply-'+v);area.hidden=!area.hidden;if(!area.hidden)area.querySelector('input').focus()}
+ if(cmd==='reply'){if(liveInteractions){showLiveDiscussion(view,v,target);return}const area=$('#reply-'+v);area.hidden=!area.hidden;if(!area.hidden)area.querySelector('input').focus()}
  if(cmd==='zoom')zoom(moments.find(a=>a.id===v).photos,+w)
  if(cmd==='prevPhoto'||cmd==='nextPhoto')zoom(album,photoIndex+(cmd==='nextPhoto'?1:-1))
  if(cmd==='top')window.scrollTo(0,0)
@@ -181,9 +185,10 @@ document.addEventListener('click',e=>{
  const box=$('#page input');box.select()
  Promise.resolve().then(()=>navigator.clipboard.writeText(box.value)).then(()=>target.textContent='已复制').catch(()=>target.textContent='请手动复制选中内容')
  }
- if(cmd==='friend')modal('交换友链','<p>填写站点资料，生成可复制的友链名片。此 Demo 仅本地预览，不会提交。</p><form id="friendForm"><input required aria-label="站名" placeholder="站名" maxlength="40"><input type="url" required pattern="https?://.+" aria-label="网址" placeholder="https://"><input aria-label="一句话介绍" placeholder="一句话介绍" maxlength="60"><button class="tab">生成名片</button></form>')
+ if(cmd==='friend'){modal('交换友链','<p>填写站点资料，生成可复制的友链名片。此 Demo 仅本地预览，不会提交。</p><form id="friendForm"><input required aria-label="站名" placeholder="站名" maxlength="40"><input type="url" required pattern="https?://.+" aria-label="网址" placeholder="https://"><input aria-label="一句话介绍" placeholder="一句话介绍" maxlength="60"><button class="tab">生成名片</button></form>');if(liveInteractions)void attachFriendApplication(page)}
 })
 document.addEventListener('submit',e=>{
+ if(e.target.matches("form[data-live-topic]"))return
  e.preventDefault();const form=e.target
  if(form.id==='friendForm'){modal('友链名片','<input readonly value="'+esc([...form.querySelectorAll('input')].map(el=>el.value).join(' · '))+'">'+btn('copy','复制','tab'));return}
  const id=form.dataset.id,val=form.querySelector('input').value.trim()

@@ -1,3 +1,4 @@
+import { liveInteractions } from "./live-mode";
 import { icon } from "./icons";
 import { toRoutePath, safePage, calendarMonth } from "./routing";
 import {
@@ -179,6 +180,7 @@ export function makeView({
     }
   }
   function love(id) {
+    if (liveInteractions) return btn("love:" + id, icon("heart") + "—", "", "正在读取点赞");
     const liked = get(heartKey(id)) === "true";
     return btn(
       "love:" + id,
@@ -188,10 +190,10 @@ export function makeView({
     );
   }
   function moment(a) {
-    const replies = responses(a.id);
+    const replies = liveInteractions ? [] : responses(a.id);
     return `<article class="glass pane status"><div class="author">${img("leaf")}<b>duanfq</b> <time>${dateText(a.date)}</time></div><p>${a.text}</p>
  <div class="photos">${join(a.photos, (name, j) => btn("zoom:" + a.id + ":" + j, img(name, a.title + " " + (j + 1))))}</div>
- <div class="reaction">${btn("share:" + social + "/" + a.id, icon("share"), "", "分享动态")}<span data-love="${a.id}">${love(a.id)}</span>${btn("reply:" + a.id, icon("comment") + "<span>" + replies.length + "</span>", "", "评论")}</div>
+ <div class="reaction">${btn("share:" + social + "/" + a.id, icon("share"), "", "分享动态")}<span data-love="${a.id}">${love(a.id)}</span>${btn("reply:" + a.id, icon("comment") + "<span>" + (liveInteractions ? "—" : replies.length) + "</span>", "", "评论")}</div>
  <div id="reply-${a.id}" hidden class="discussion"><div>${join(replies, (r) => "<p>我 · " + esc(r) + "</p>")}</div><form data-id="${a.id}"><input required maxlength="200" placeholder="写条评论，仅在本机保存" aria-label="评论内容"><button class="pill">保存</button></form></div></article>`;
   }
   function feed(isBlog, id) {
@@ -299,7 +301,7 @@ export function makeView({
       icon("compass") +
       " 好站</h1>" +
       `<div class="lineTabs groups">${join(groups, ([label], i) => link(url("links", { group: i }), label, index === i ? "current" : ""))}</div>
- ${join(groups, ([label, rows], i) => `<section class="linkGroup" id="group${i}"><h2>${label}　${rows.length}</h2>${rows.length ? '<div class="resources">' + join(rows, siteCard) + "</div>" : wrap("暂未收录友链。" + btn("friend", "交换友链", "pill"), "emptyFriend")}</section>`)}${btn("friend", "交换友链", "pill swap")}`
+ ${join(groups, ([label, rows], i) => `<section class="linkGroup" id="group${i}"${liveInteractions && label === "友链" ? ' data-live-friends' : ""}><h2>${label}　${rows.length}</h2>${rows.length ? '<div class="resources">' + join(rows, siteCard) + "</div>" : wrap("暂未收录友链。" + btn("friend", "交换友链", "pill"), "emptyFriend")}</section>`)}${btn("friend", "交换友链", "pill swap")}`
     );
   }
   function about() {
