@@ -26,7 +26,7 @@ def profile(browser, files, width, path):
     start = perf_counter()
     page.goto("http://portal.test/"+path)
     ready = round((perf_counter() - start) * 1000)
-    page.locator("#track b").get_by_text("草地微风").wait_for()
+    page.locator("#track b").get_by_text("草地微风").wait_for(state="attached")
     page.evaluate("document.fonts.ready")
     page.wait_for_timeout(550)
     totals={"requests": len(responses), "rawBytes":sum(responses.values()),

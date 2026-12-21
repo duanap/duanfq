@@ -7,4 +7,5 @@ export default defineConfig({
   site: "https://duanap.cn",
   trailingSlash: "always",
   build: { inlineStylesheets: "never" },
+  vite: { build: { cssMinify: false } },
 });
