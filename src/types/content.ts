@@ -26,6 +26,7 @@ export interface BlogPost {
   body: [string, string][];
   featured: boolean;
   draft: boolean;
+  snapshot?: { description: string; excerpt: string };
 }
 export interface Moment {
   id: string;

@@ -3,7 +3,7 @@ import { attachFriendApplication, bindLiveInteractions, showLiveDiscussion, togg
 import { $, all } from './dom';
 import { icon } from '../lib/icons';
 import { get, save } from '../lib/storage';
-import { projects, articles, moments, groups, workNames, galleries, inWork, blogPath, social } from '../lib/content';
+import { projects, articles, getFeaturedPosts, moments, groups, workNames, galleries, inWork, blogPath, social } from '../lib/content';
 import { makeView, heartKey } from '../lib/view';
 import { fromRouteLocation, resolveLegacyLocation, toRoutePath } from '../lib/routing';
 import { art, mobile, like, dlg, page, active, songs, audio, song } from './home';
@@ -32,7 +32,7 @@ function doSearch(s){
  const term=s.trim().toLowerCase(),match=(...v)=>v.join(' ').toLowerCase().includes(term)
  const results=[
  ['作品',join(projects,(p,i)=>match(...p,workNames[i])?link(inWork(i),p[0]+' · '+workNames[i],'row'):'')],
- ['博客',join(articles,a=>match(a.title,a.tags,a.body)?link('blog/'+a.id,a.title,'row'):'')],
+ ['博客',join(articles,a=>match(a.title,a.tags,a.body)?link('blog/'+a.id,esc(a.title),'row'):'')],
  ['朋友圈',join(moments,a=>match(a.text,a.tags)?link(social+'/'+a.id,a.text,'row'):'')],
  ['好站',join(groups,([cat,sites])=>join(sites,([n,d,h])=>match(cat,n,d)?ext('https://'+h,n+' · '+d,'row'):''))]]
  $('#results').innerHTML=join(results,([k,v])=>v?'<h4>'+k+'</h4>'+v:'')||'<p>没有找到相关内容，换个关键词试试。</p>'
@@ -115,7 +115,7 @@ function gotoHomeAction(n){
  if(n==='窗边')return zoom(['scene0','pet-narrow'],0)
  if(/^p\d$/.test(n))return visit(inWork(+n[1]))
  if(/^r\d$/.test(n))return visit(inWork(+n[1])+'?release=1')
- if(/^b\d$/.test(n))return visit('blog/'+articles[+n[1]].id)
+ if(/^b\d+$/.test(n)){const post=getFeaturedPosts()[Number(n.slice(1))];if(post)return visit('blog/'+post.id)}
  if(n.startsWith('#')){
  const tag=n.slice(1),both=articles.some(a=>a.tags.includes(tag)),other=moments.some(a=>a.tags.includes(tag))
  return visit(url(both&&(!other||get('tab')!=='moments')?blogPath:social,{tag}))

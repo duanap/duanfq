@@ -1,5 +1,6 @@
 import { liveInteractions } from "./live-mode";
 import { icon } from "./icons";
+import { safeMarkdown } from "./published-blog";
 import { toRoutePath, safePage, calendarMonth } from "./routing";
 import {
   projects,
@@ -112,7 +113,7 @@ export function makeView({
             category: "",
             month: "",
           }),
-          w,
+          esc(w),
           q.get("tag") === w ? "current" : "",
         ),
       ),
@@ -122,7 +123,7 @@ export function makeView({
   function calendar(items) {
     const dt = calendarMonth(
       currentMonth || q.get("date")?.slice(0, 7) || q.get("month"),
-      items[0].date.slice(0, 7),
+      items[0]?.date.slice(0, 7) || new Date().toISOString().slice(0, 7),
     );
     let [y, m] = dt.split("-").map(Number);
     const days = new Date(y, m, 0).getDate(),
@@ -155,7 +156,7 @@ export function makeView({
           (isBlog ? "blog/" : social + "/") + a.id,
           (isBlog ? "" : img(a.photos[0] || "ocean")) +
             "<span>" +
-            a.title +
+            (isBlog ? esc(a.title) : a.title) +
             "</span>" +
             (isBlog ? "" : "<small>" + a.date.slice(5) + "</small>"),
           "featured",
@@ -168,7 +169,7 @@ export function makeView({
     return link(
       "blog/" + a.id,
       (a.cover ? img(a.cover) : "") +
-        `<div><b>${a.title}</b><p>${a.body[0][1]}</p><small>${dateText(a.date).replace(/^.*?年 /, "")}　 ·　${a.category}</small></div>`,
+        `<div><b>${esc(a.title)}</b><p>${a.snapshot ? esc(a.snapshot.excerpt) : a.body[0][1]}</p><small>${dateText(a.date).replace(/^.*?年 /, "")}　 ·　${a.category}</small></div>`,
       "glass pane postCard",
     );
   }
@@ -240,7 +241,7 @@ export function makeView({
               (a) =>
                 link(
                   "blog/" + a.id,
-                  a.title + "<small>" + a.date + "</small>",
+                  esc(a.title) + "<small>" + a.date + "</small>",
                   "archiveItem",
                 ),
             ),
@@ -250,16 +251,18 @@ export function makeView({
     );
   }
   function toc(a) {
-    return join(a.body, ([title], i) => btn("chapter:" + i, title, "chapter"));
+    return join(a.body, ([title], i) =>
+      btn("chapter:" + i, esc(title), "chapter"),
+    );
   }
   function read(a) {
     const i = articles.indexOf(a);
     return `<div class="columns reader"><div><div class="readingBar">${back(blogPath, "返回博客")}${btn("toc", icon("book") + "目录", "pill mobileOnly")}${btn("font", "Aa", "pill", "调整字号")}${btn("share:blog/" + a.id, icon("share"), "pill", "分享文章")}</div>
- <article class="glass pane paper"><h1>${a.title}</h1><div class="metadata">duanfq　 ·　${dateText(a.date)}　 ·　${a.category}</div>
+ <article class="glass pane paper"><h1>${esc(a.title)}</h1><div class="metadata">duanfq　 ·　${dateText(a.date)}　 ·　${a.category}</div>
  ${a.cover ? img(i === 0 ? "pet-wide" : a.cover) : ""}
- <div class="copy" style="font-size:${reading}px">${join(a.body, ([title, text], j) => `<section id="ch${j}"><h3>${title}</h3><p>${text}</p></section>`)}</div>
- <div class="articleTags">${join(a.tags, (t) => link(url(blogPath, { tag: t }), "# " + t))}</div></article>
- <div class="related">${i > 0 ? link("blog/" + articles[i - 1].id, "上一篇 · " + articles[i - 1].title) : "<span></span>"}${i < articles.length - 1 ? link("blog/" + articles[i + 1].id, "下一篇 · " + articles[i + 1].title) : ""}</div></div>
+ <div class="copy" style="font-size:${reading}px">${join(a.body, ([title, text], j) => `<section id="ch${j}"><h3>${esc(title)}</h3>${a.snapshot ? safeMarkdown(text) : "<p>" + text + "</p>"}</section>`)}</div>
+ <div class="articleTags">${join(a.tags, (t) => link(url(blogPath, { tag: t }), "# " + esc(t)))}</div></article>
+ <div class="related">${i > 0 ? link("blog/" + articles[i - 1].id, "上一篇 · " + esc(articles[i - 1].title)) : "<span></span>"}${i < articles.length - 1 ? link("blog/" + articles[i + 1].id, "下一篇 · " + esc(articles[i + 1].title)) : ""}</div></div>
  <aside class="contents">${wrap("<h3>文章目录</h3>" + toc(a))}${btn("top", icon("right"), "pill up", "回到顶部")}</aside></div>`;
   }
   const glyphs = [

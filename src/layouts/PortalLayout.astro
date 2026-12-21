@@ -18,7 +18,7 @@ import "../styles/pages.css";
 interface Props { route?: string }
 const { route = "" } = Astro.props;
 const { html, title, section, activeArticle } = makeView({ route, art: artPath }).markup();
-const description = activeArticle?.body[0][1] || site.profile.description;
+const description = activeArticle?.snapshot?.description || activeArticle?.snapshot?.excerpt || activeArticle?.body[0][1] || site.profile.description;
 const documentTitle = (title ? title + " · " : "") + "duanfq · 个人门户 " + versionLabel;
 ---
 <!doctype html>

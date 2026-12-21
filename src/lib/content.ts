@@ -11,6 +11,14 @@ import projectsJson from "../content/projects.json";
 import momentsJson from "../content/moments.json";
 import linkGroupsJson from "../content/linkGroups.json";
 import blogOrder from "../content/blogOrder.json";
+import {
+  markdownExcerpt,
+  markdownSections,
+  publishedManagedIds,
+  validatedPosts,
+} from "./published-blog";
+
+declare const __PORTAL_BLOG_SNAPSHOT__: unknown;
 
 const markdown = import.meta.glob<string>("../content/blog/*.md", {
   eager: true,
@@ -32,7 +40,7 @@ interface Metadata {
   draft: boolean;
 }
 
-const allArticles = blogOrder.map((id): BlogPost => {
+const authorArticles = blogOrder.map((id): BlogPost => {
   const source = markdown["../content/blog/" + id + ".md"];
   if (!source) throw new Error("缺少博客文章：" + id);
   const parsed = source
@@ -57,6 +65,57 @@ const allArticles = blogOrder.map((id): BlogPost => {
     draft: m.draft,
   };
 });
+
+export const authorPublishedIds = authorArticles
+  .filter((post) => !post.draft)
+  .map((post) => post.id);
+const postsFromSnapshot = new Map(
+  validatedPosts(__PORTAL_BLOG_SNAPSHOT__).map((entry): [string, BlogPost] => {
+    const body = markdownSections(entry.markdown);
+    if (body.length === 0)
+      throw new Error("发布文章缺少 Markdown 段落：" + entry.id);
+    return [
+      entry.id,
+      {
+        id: entry.id,
+        title: entry.title,
+        date: entry.date,
+        tags: entry.tags,
+        category: entry.category,
+        cover: entry.cover,
+        body,
+        featured: entry.featured,
+        draft: false,
+        snapshot: {
+          description: entry.description,
+          excerpt: markdownExcerpt(body[0][1]),
+        },
+      },
+    ];
+  }),
+);
+const managedIds = publishedManagedIds(__PORTAL_BLOG_SNAPSHOT__);
+const allArticles = authorArticles
+  .filter((post) => !managedIds.has(post.id) || postsFromSnapshot.has(post.id))
+  .map((post) => {
+    const replacement = postsFromSnapshot.get(post.id);
+    if (!replacement) return post;
+    postsFromSnapshot.delete(post.id);
+    // 作者文件复制进候选库后，不以新的模板重画内容完全相同的旧文章。
+    if (
+      !post.draft &&
+      post.title === replacement.title &&
+      post.date === replacement.date &&
+      post.category === replacement.category &&
+      post.cover === replacement.cover &&
+      post.featured === replacement.featured &&
+      JSON.stringify(post.tags) === JSON.stringify(replacement.tags) &&
+      JSON.stringify(post.body) === JSON.stringify(replacement.body)
+    )
+      return post;
+    return replacement;
+  })
+  .concat([...postsFromSnapshot.values()]);
 
 export const getProjects = () => allProjects;
 export const getProjectBySlug = (slug: string) =>
