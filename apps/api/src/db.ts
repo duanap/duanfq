@@ -1,5 +1,7 @@
+import { createMediaIndex, mediaMigration } from "./media.ts";
 import { DatabaseSync } from "node:sqlite";
 import { isAbsolute } from "node:path";
+import { interactionMigration, openInteractions } from "./interactions.ts";
 
 export const kinds = [
   "post",
@@ -85,8 +87,10 @@ export function openStore(path: string) {
       const version = Number(
         db.prepare("PRAGMA user_version").get()?.user_version,
       );
-      if (version > 1) throw new Error("数据库版本较新，安全停止");
+      if (version > 3) throw new Error("数据库版本较新，安全停止");
       if (version === 0) db.exec(migrationOne);
+      if (version < 2) db.exec(interactionMigration);
+      if (version < 3) db.exec(mediaMigration);
     });
   } catch (error) {
     db.close();
@@ -132,6 +136,8 @@ export function openStore(path: string) {
     }
   }
   return {
+    interactions: openInteractions(db, transaction),
+    media: createMediaIndex(db, transaction),
     close: () => db.close(),
     admin: (username: string) =>
       db

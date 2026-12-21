@@ -1,6 +1,9 @@
+import { mediaRoutes } from "./media-routes.ts";
+import type { makeLocalMedia } from "./media.ts";
 import Fastify from "fastify";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
+import { interactionRoutes } from "./interaction-routes.ts";
 import rateLimit from "@fastify/rate-limit";
 import { DataError, kinds } from "./db.ts";
 import type { ContentInput, Kind, Store } from "./db.ts";
@@ -56,6 +59,7 @@ export interface AppOptions {
   origin: string;
   now?: () => number;
   log?: boolean;
+  localMedia?: Awaited<ReturnType<typeof makeLocalMedia>>;
 }
 class RequestError extends Error {
   statusCode: number;
@@ -71,6 +75,7 @@ export async function makeApp({
   origin,
   now = Date.now,
   log = false,
+  localMedia,
 }: AppOptions) {
   const parsedOrigin = new URL(origin);
   if (
@@ -369,5 +374,30 @@ export async function makeApp({
     },
     { prefix: "/api/v1/admin" },
   );
+  interactionRoutes(app, {
+    store,
+    secure,
+    now,
+    checkOrigin,
+    authorizeRead: auth,
+    authorizeWrite: protectedWrite,
+    fail: (status, message) => {
+      throw new RequestError(status, message);
+    },
+  });
+  if (localMedia) {
+    await app.register(async (router) =>
+      mediaRoutes(router, {
+        store,
+        file: localMedia,
+        now,
+        authorizeRead: auth,
+        authorizeWrite: protectedWrite,
+        fail: (status, message) => {
+          throw new RequestError(status, message);
+        },
+      }),
+    );
+  }
   return app;
 }

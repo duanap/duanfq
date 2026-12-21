@@ -1,3 +1,5 @@
+import { dirname, join } from "node:path";
+import { makeLocalMedia } from "./media.ts";
 import { openStore } from "./db.ts";
 import { makeApp } from "./app.ts";
 
@@ -15,7 +17,14 @@ if (
   throw new Error("请配置数据库绝对路径、浏览器同源地址与非特权端口");
 const store = openStore(path);
 try {
-  const app = await makeApp({ store, origin, log: true });
+  const app = await makeApp({
+    store,
+    origin,
+    log: true,
+    localMedia: await makeLocalMedia(
+      process.env.PORTAL_MEDIA ?? join(dirname(path), "media"),
+    ),
+  });
   app.addHook("onClose", () => {
     store.close();
   });

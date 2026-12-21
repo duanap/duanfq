@@ -1,3 +1,5 @@
+import MediaLibrary from "./media-library";
+import Moderation from "./moderation";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -77,6 +79,8 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
 function App() {
   const [csrf, setCsrf] = useState<string | null | undefined>(undefined);
   const [tab, setTab] = useState<Kind>("post");
+  const [moderation, setModeration] = useState(false);
+  const [media, setMedia] = useState(false);
   const [data, setData] = useState<Article[]>([]);
   const [entry, setEntry] = useState<Article | null>(null);
   const [page, setPage] = useState(1);
@@ -115,7 +119,7 @@ function App() {
     };
   }, []);
   useEffect(() => {
-    if (!csrf) return;
+    if (!csrf || moderation || media) return;
     let active = true;
     request<List<Article>>(`/content?kind=${tab}&page=${page}`)
       .then((result) => {
@@ -130,7 +134,7 @@ function App() {
     return () => {
       active = false;
     };
-  }, [tab, page, csrf]);
+  }, [tab, page, csrf, moderation, media]);
 
   function reset(state?: Article) {
     setEntry(state ?? null);
@@ -312,9 +316,11 @@ function App() {
           <button
             key={kind}
             disabled={busy}
-            aria-pressed={tab === kind}
+            aria-pressed={!moderation && !media && tab === kind}
             onClick={() => {
-              if (tab !== kind && permitChange()) {
+              if ((moderation || media || tab !== kind) && permitChange()) {
+                setModeration(false);
+                setMedia(false);
                 setTab(kind);
                 setData([]);
                 setMore(false);
@@ -327,228 +333,276 @@ function App() {
             {name}
           </button>
         ))}
+        <button
+          disabled={busy}
+          aria-pressed={moderation}
+          onClick={() => {
+            if (!moderation && permitChange()) {
+              reset();
+              setModeration(true);
+              setMedia(false);
+              status("");
+            }
+          }}
+        >
+          访客互动
+        </button>
+        <button
+          disabled={busy}
+          aria-pressed={media}
+          onClick={() => {
+            if (!media && permitChange()) {
+              reset();
+              setModeration(false);
+              setMedia(true);
+              status("");
+            }
+          }}
+        >
+          媒体库
+        </button>
       </nav>
       {message}
-      <div className="workspace">
-        <section className="entries" aria-label="草稿列表">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              if (permitChange()) {
-                reset();
-                status("");
-              }
-            }}
-          >
-            新建草稿
-          </button>
-          <ul>
-            {data.map((row) => (
-              <li key={row.id}>
-                <button
-                  className="row"
-                  disabled={busy}
-                  aria-pressed={entry?.id === row.id}
-                  onClick={() => {
-                    if (entry?.id !== row.id && permitChange())
-                      void action(async () => {
-                        const result = await request<{ data: Article }>(
-                          `/content/${row.id}`,
-                        );
-                        reset(result.data);
-                      });
-                  }}
-                >
-                  <span>{row.title}</span>
-                  <small>{row.slug}</small>
-                </button>
-              </li>
-            ))}
-          </ul>
-          {!data.length && <p>这一页没有草稿</p>}
-          <div className="actions">
+      {media ? (
+        <MediaLibrary
+          csrf={csrf}
+          request={request}
+          onUnauthorized={() => setCsrf(null)}
+        />
+      ) : moderation ? (
+        <Moderation
+          csrf={csrf}
+          request={request}
+          onUnauthorized={() => setCsrf(null)}
+        />
+      ) : (
+        <div className="workspace">
+          <section className="entries" aria-label="草稿列表">
             <button
-              disabled={busy || page === 1}
-              onClick={() => setPage(page - 1)}
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (permitChange()) {
+                  reset();
+                  status("");
+                }
+              }}
             >
-              上一页
+              新建草稿
             </button>
-            <span>第 {page} 页</span>
-            <button disabled={busy || !more} onClick={() => setPage(page + 1)}>
-              下一页
-            </button>
-          </div>
-        </section>
-        <section aria-label="内容编辑">
-          <h2>{entry ? "编辑草稿" : "新建草稿"}</h2>
-          {entry && (
-            <p>
-              <small>当前修订 {entry.revision}</small>
-            </p>
-          )}
-          <form onSubmit={save}>
-            <fieldset disabled={busy}>
-              <label>
-                标题
-                <input
-                  required
-                  maxLength={160}
-                  value={form.title}
-                  onChange={(event) =>
-                    setForm({ ...form, title: event.currentTarget.value })
-                  }
-                />
-              </label>
-              <label>
-                链接标识
-                <input
-                  required
-                  pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
-                  maxLength={96}
-                  value={form.slug}
-                  onChange={(event) =>
-                    setForm({ ...form, slug: event.currentTarget.value })
-                  }
-                />
-              </label>
-              <div className="actions">
-                <button
-                  type="button"
-                  aria-pressed={!preview}
-                  onClick={() => setPreview(false)}
-                >
-                  编辑 Markdown
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={preview}
-                  onClick={() => setPreview(true)}
-                >
-                  预览
-                </button>
-              </div>
-              {preview ? (
-                <article className="preview">
-                  <ReactMarkdown skipHtml disallowedElements={["img"]}>
-                    {form.markdown}
-                  </ReactMarkdown>
-                </article>
-              ) : (
+            <ul>
+              {data.map((row) => (
+                <li key={row.id}>
+                  <button
+                    className="row"
+                    disabled={busy}
+                    aria-pressed={entry?.id === row.id}
+                    onClick={() => {
+                      if (entry?.id !== row.id && permitChange())
+                        void action(async () => {
+                          const result = await request<{ data: Article }>(
+                            `/content/${row.id}`,
+                          );
+                          reset(result.data);
+                        });
+                    }}
+                  >
+                    <span>{row.title}</span>
+                    <small>{row.slug}</small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {!data.length && <p>这一页没有草稿</p>}
+            <div className="actions">
+              <button
+                disabled={busy || page === 1}
+                onClick={() => setPage(page - 1)}
+              >
+                上一页
+              </button>
+              <span>第 {page} 页</span>
+              <button
+                disabled={busy || !more}
+                onClick={() => setPage(page + 1)}
+              >
+                下一页
+              </button>
+            </div>
+          </section>
+          <section aria-label="内容编辑">
+            <h2>{entry ? "编辑草稿" : "新建草稿"}</h2>
+            {entry && (
+              <p>
+                <small>当前修订 {entry.revision}</small>
+              </p>
+            )}
+            <form onSubmit={save}>
+              <fieldset disabled={busy}>
                 <label>
-                  Markdown 内容
-                  <textarea
-                    maxLength={65536}
-                    rows={13}
-                    value={form.markdown}
+                  标题
+                  <input
+                    required
+                    maxLength={160}
+                    value={form.title}
                     onChange={(event) =>
-                      setForm({ ...form, markdown: event.currentTarget.value })
+                      setForm({ ...form, title: event.currentTarget.value })
                     }
                   />
                 </label>
-              )}
-              <div className="actions">
-                <button
-                  className="primary"
-                  disabled={busy || Boolean(entry && !changed)}
-                  type="submit"
-                >
-                  保存草稿
-                </button>
-                {entry && (
-                  <>
-                    <button
-                      disabled={busy || changed}
-                      type="button"
-                      onClick={() => void publish("publish")}
-                    >
-                      发布快照
-                    </button>
-                    <button
-                      disabled={busy || changed}
-                      type="button"
-                      onClick={() => setConfirm("withdraw")}
-                    >
-                      下架
-                    </button>
-                    <button
-                      disabled={busy}
-                      type="button"
-                      onClick={() => void action(loadHistory)}
-                    >
-                      修订历史
-                    </button>
-                    <button
-                      disabled={busy || changed}
-                      type="button"
-                      onClick={() => setConfirm("delete")}
-                    >
-                      删除
-                    </button>
-                  </>
-                )}
-              </div>
-            </fieldset>
-          </form>
-          {confirm && (
-            <section className="confirmation" aria-label="确认操作">
-              <p>
-                {confirm === "withdraw"
-                  ? "确认下架已发布内容？编辑中的草稿会保留。"
-                  : "确认删除这份草稿并撤回已发布内容？"}
-              </p>
-              <button
-                disabled={busy}
-                type="button"
-                onClick={() => void publish(confirm)}
-              >
-                确认
-              </button>
-              <button
-                disabled={busy}
-                type="button"
-                onClick={() => setConfirm(null)}
-              >
-                取消
-              </button>
-            </section>
-          )}
-          {history && (
-            <section aria-label="修订历史">
-              <h3>修订历史</h3>
-              <ul>
-                {history.map((row) => (
-                  <li key={row.revision}>
-                    <span>
-                      {row.revision} · {row.title}
-                    </span>{" "}
-                    <button
-                      disabled={
-                        busy || changed || entry?.revision === row.revision
-                      }
-                      onClick={() =>
-                        void action(async () => {
-                          if (!entry) return;
-                          const result = await write<{ data: Article }>(
-                            `/content/${entry.id}/restore`,
-                            "POST",
-                            { revision: entry.revision, from: row.revision },
-                          );
-                          reset(result.data);
-                          await refresh();
-                          status("已恢复为新的草稿版本");
+                <label>
+                  链接标识
+                  <input
+                    required
+                    pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+                    maxLength={96}
+                    value={form.slug}
+                    onChange={(event) =>
+                      setForm({ ...form, slug: event.currentTarget.value })
+                    }
+                  />
+                </label>
+                <div className="actions">
+                  <button
+                    type="button"
+                    aria-pressed={!preview}
+                    onClick={() => setPreview(false)}
+                  >
+                    编辑 Markdown
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={preview}
+                    onClick={() => setPreview(true)}
+                  >
+                    预览
+                  </button>
+                </div>
+                {preview ? (
+                  <article className="preview">
+                    <ReactMarkdown skipHtml disallowedElements={["img"]}>
+                      {form.markdown}
+                    </ReactMarkdown>
+                  </article>
+                ) : (
+                  <label>
+                    Markdown 内容
+                    <textarea
+                      maxLength={65536}
+                      rows={13}
+                      value={form.markdown}
+                      onChange={(event) =>
+                        setForm({
+                          ...form,
+                          markdown: event.currentTarget.value,
                         })
                       }
-                    >
-                      恢复为草稿
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-        </section>
-      </div>
+                    />
+                  </label>
+                )}
+                <div className="actions">
+                  <button
+                    className="primary"
+                    disabled={busy || Boolean(entry && !changed)}
+                    type="submit"
+                  >
+                    保存草稿
+                  </button>
+                  {entry && (
+                    <>
+                      <button
+                        disabled={busy || changed}
+                        type="button"
+                        onClick={() => void publish("publish")}
+                      >
+                        发布快照
+                      </button>
+                      <button
+                        disabled={busy || changed}
+                        type="button"
+                        onClick={() => setConfirm("withdraw")}
+                      >
+                        下架
+                      </button>
+                      <button
+                        disabled={busy}
+                        type="button"
+                        onClick={() => void action(loadHistory)}
+                      >
+                        修订历史
+                      </button>
+                      <button
+                        disabled={busy || changed}
+                        type="button"
+                        onClick={() => setConfirm("delete")}
+                      >
+                        删除
+                      </button>
+                    </>
+                  )}
+                </div>
+              </fieldset>
+            </form>
+            {confirm && (
+              <section className="confirmation" aria-label="确认操作">
+                <p>
+                  {confirm === "withdraw"
+                    ? "确认下架已发布内容？编辑中的草稿会保留。"
+                    : "确认删除这份草稿并撤回已发布内容？"}
+                </p>
+                <button
+                  disabled={busy}
+                  type="button"
+                  onClick={() => void publish(confirm)}
+                >
+                  确认
+                </button>
+                <button
+                  disabled={busy}
+                  type="button"
+                  onClick={() => setConfirm(null)}
+                >
+                  取消
+                </button>
+              </section>
+            )}
+            {history && (
+              <section aria-label="修订历史">
+                <h3>修订历史</h3>
+                <ul>
+                  {history.map((row) => (
+                    <li key={row.revision}>
+                      <span>
+                        {row.revision} · {row.title}
+                      </span>{" "}
+                      <button
+                        disabled={
+                          busy || changed || entry?.revision === row.revision
+                        }
+                        onClick={() =>
+                          void action(async () => {
+                            if (!entry) return;
+                            const result = await write<{ data: Article }>(
+                              `/content/${entry.id}/restore`,
+                              "POST",
+                              { revision: entry.revision, from: row.revision },
+                            );
+                            reset(result.data);
+                            await refresh();
+                            status("已恢复为新的草稿版本");
+                          })
+                        }
+                      >
+                        恢复为草稿
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </section>
+        </div>
+      )}
     </main>
   );
 }
