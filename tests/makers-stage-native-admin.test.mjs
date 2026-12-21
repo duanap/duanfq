@@ -102,3 +102,123 @@ test("Makers native Node 20: compiled route signs in using bound HTTPS transport
   proved.headers.set("x-portal-stage-origin-proof", proof);
   assert.equal((await gateway(proved)).status, 200);
 });
+
+test("Makers native Node 20: distinguish gateway closure from client Origin rejection", async () => {
+  assert.match(process.versions.node, /^20\./);
+  const artifact = await buildMakersStageAdmin();
+  const { createStageAdminGateway } = await import(
+    pathToFileURL(
+      join(artifact.out, "cloud-functions/api/v1/admin/[[admin]].js"),
+    ).href
+  );
+  const { hashPassword } = await import(
+    pathToFileURL(join(artifact.out, "cloud-functions/lib/stage-admin/auth.js"))
+      .href
+  );
+  const operatorKey = randomBytes(32);
+  const proof = createHmac("sha256", operatorKey)
+    .update("portal-stage-admin-v1\n" + origin)
+    .digest("hex");
+  const env = {
+    PORTAL_STAGE_ADMIN_ENABLED: "1",
+    PORTAL_STAGE_ADMIN_EXPIRES_MS: String(Date.now() + 600_000),
+    PORTAL_STAGE_ADMIN_PASSWORD_HASH: await hashPassword(
+      randomBytes(24).toString("base64url"),
+    ),
+    PORTAL_STAGE_ADMIN_ORIGIN_PROOF_KEY: operatorKey.toString("hex"),
+    PORTAL_STAGE_DB_HOST: new URL(db).host,
+    DUANFQ_PG_URL: db + "/rest/v1/",
+    DUANFQ_PG_SECRET_KEY: "sk_" + randomBytes(24).toString("base64url"),
+  };
+  let fetches = 0;
+  const fetcher = async () => {
+    fetches++;
+    throw new Error("A safe probe never reaches the database");
+  };
+  const session = "/api/v1/admin/session";
+  const createRequest = (url = origin, headerOverrides = {}) =>
+    new Request(url + session, {
+      headers: {
+        origin,
+        "sec-fetch-site": "same-origin",
+        "x-portal-stage-origin-proof": proof,
+        ...headerOverrides,
+      },
+    });
+  async function wrapperClosed(
+    config,
+    request,
+    version = process.versions.node,
+  ) {
+    const response = await createStageAdminGateway(
+      config,
+      fetcher,
+      version,
+    )(request);
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(
+      response.headers.get("x-robots-tag"),
+      "noindex, nofollow, noarchive",
+    );
+    assert.equal(await response.text(), "");
+  }
+  for (const key of [
+    "PORTAL_STAGE_ADMIN_ENABLED",
+    "PORTAL_STAGE_ADMIN_EXPIRES_MS",
+    "PORTAL_STAGE_ADMIN_ORIGIN_PROOF_KEY",
+    "PORTAL_STAGE_DB_HOST",
+    "DUANFQ_PG_URL",
+    "DUANFQ_PG_SECRET_KEY",
+  ])
+    await wrapperClosed({ ...env, [key]: undefined }, createRequest());
+  await wrapperClosed(
+    { ...env, PORTAL_STAGE_ADMIN_EXPIRES_MS: String(Date.now() - 1000) },
+    createRequest(),
+  );
+  await wrapperClosed(
+    env,
+    createRequest(undefined, { "x-portal-stage-origin-proof": "" }),
+  );
+  await wrapperClosed(
+    env,
+    createRequest(undefined, { "x-portal-stage-origin-proof": "0".repeat(64) }),
+  );
+  await wrapperClosed(env, createRequest(), "22.23.4");
+
+  // Reported request URL can differ from the TLS public URL if a platform
+  // reconstructs it at ingress. Neither Host nor X-Forwarded-* is proof.
+  await wrapperClosed(
+    env,
+    createRequest("http://127.0.0.1:8787", {
+      host: new URL(origin).host,
+      "x-forwarded-host": new URL(origin).host,
+      "x-forwarded-proto": "https",
+    }),
+  );
+
+  const handler = createStageAdminGateway(env, fetcher);
+  const genuine = await handler(createRequest());
+  assert.equal(genuine.status, 401); // Session cookie is deliberately absent.
+  assert.equal(genuine.headers.get("x-robots-tag"), null);
+  assert.equal((await genuine.json()).error.code, 401);
+  const wrongOrigin = await handler(
+    createRequest(undefined, { origin: "https://another.example.test" }),
+  );
+  assert.equal(wrongOrigin.status, 403);
+  assert.equal(wrongOrigin.headers.get("x-robots-tag"), null);
+  assert.equal((await wrongOrigin.json()).error.code, 403);
+  const wrongSite = await handler(
+    createRequest(undefined, { "sec-fetch-site": "cross-site" }),
+  );
+  assert.equal(wrongSite.status, 403);
+  assert.equal((await wrongSite.json()).error.code, 403);
+  const wrongHash = await createStageAdminGateway(
+    { ...env, PORTAL_STAGE_ADMIN_PASSWORD_HASH: "" },
+    fetcher,
+  )(createRequest());
+  assert.equal(wrongHash.status, 404);
+  assert.equal(wrongHash.headers.get("x-robots-tag"), null);
+  assert.equal((await wrongHash.json()).error.code, 404);
+  assert.equal(fetches, 0);
+});
