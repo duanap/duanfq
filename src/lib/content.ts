@@ -5,12 +5,10 @@ import type {
   Moment,
   MusicTrack,
   NavigationItem,
-  Project,
   SiteConfig,
 } from "../types/content";
-import projectsJson from "../content/projects.json";
-
 import { selectPublishedMoments } from "./published-moments";
+import { resolveWorks, workReleasePath } from "./published-works";
 import linkGroupsJson from "../content/linkGroups.json";
 import blogOrder from "../content/blogOrder.json";
 import {
@@ -24,13 +22,15 @@ declare const __PORTAL_BLOG_SNAPSHOT__: unknown;
 declare const __PORTAL_MOMENTS_SNAPSHOT__: unknown;
 declare const __PORTAL_MOMENTS_AUTHOR_ORDER__: string[];
 declare const __PORTAL_MOMENTS_AUTHOR_FALLBACK__: Moment[];
+declare const __PORTAL_WORKS_SNAPSHOT__: unknown;
 
 const markdown = import.meta.glob<string>("../content/blog/*.md", {
   eager: true,
   query: "?raw",
   import: "default",
 });
-const allProjects = projectsJson as Project[];
+export const hasWorksSnapshot = __PORTAL_WORKS_SNAPSHOT__ != null;
+const allProjects = resolveWorks(__PORTAL_WORKS_SNAPSHOT__);
 export const momentsSnapshotEnabled = __PORTAL_MOMENTS_SNAPSHOT__ != null;
 const allMoments: Moment[] = selectPublishedMoments(
   __PORTAL_MOMENTS_SNAPSHOT__,
@@ -133,11 +133,33 @@ export const getProjectBySlug = (slug: string) =>
 export const getProjectChangelogs = (slug: string) =>
   getProjectBySlug(slug)?.changelog ?? [];
 export const getRecentChangelogs = () =>
-  ["polytour", "hearts", "portal"].flatMap((slug) =>
-    getProjectChangelogs(slug)
-      .slice(0, 1)
-      .map((entry) => ({ ...entry, slug })),
-  );
+  allProjects
+    .flatMap((work) =>
+      work.changelog
+        .filter((entry) => entry.homeOrder !== null)
+        .map((entry) => ({
+          ...entry,
+          slug: work.slug,
+          workName: work.name,
+          artwork: work.homepageArt,
+          path: workReleasePath(work.slug, entry.id),
+        })),
+    )
+    .sort(
+      (a, b) =>
+        a.homeOrder! - b.homeOrder! ||
+        a.sort - b.sort ||
+        a.id.localeCompare(b.id, "en"),
+    );
+export const getHomeWorks = () =>
+  allProjects
+    .filter((p) => p.featuredOrder !== null)
+    .sort(
+      (a, b) =>
+        a.featuredOrder! - b.featuredOrder! ||
+        a.sort - b.sort ||
+        a.slug.localeCompare(b.slug, "en"),
+    );
 export const getMoments = () => allMoments;
 export const getBlogPosts = () => allArticles.filter((post) => !post.draft);
 export const getBlogPostBySlug = (slug: string) =>
@@ -160,8 +182,8 @@ export const moments = getMoments();
 export const projects = allProjects.map((p) => [
   p.name,
   p.summary,
-  p.changelog[0].title,
-  p.changelog[0].description,
+  p.changelog[0]?.title ?? "",
+  p.changelog[0]?.description ?? "",
   p.category,
 ]);
 export const workNames = allProjects.map((p) => p.translatedName);

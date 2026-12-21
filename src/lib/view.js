@@ -2,6 +2,7 @@ import { hasManagedSite, managedSite } from "./published-site";
 import { liveInteractions } from "./live-mode";
 import { icon } from "./icons";
 import { safeMarkdown } from "./published-blog";
+import { workAnchor, workRelease } from "./published-works";
 import { toRoutePath, safePage, calendarMonth } from "./routing";
 import {
   projects,
@@ -14,6 +15,9 @@ import {
   specs,
   galleries,
   histories,
+  getProjects,
+  getProjectBySlug,
+  hasWorksSnapshot,
   inWork,
   blogPath,
   social,
@@ -64,20 +68,31 @@ export function makeView({
   const wrap = (s, k = "") => `<div class="glass pane ${k}">${s}</div>`;
   function works() {
     const type = q.get("type"),
-      list = [0, 1, 2, 3].filter(
-        (i) => !type || (i < 2 ? "game" : "windows") === type,
-      );
+      list = hasWorksSnapshot
+        ? getProjects()
+            .map((work, i) => [work, i])
+            .filter(([work]) => work.catalog && (!type || work.group === type))
+            .map(([, i]) => i)
+        : [0, 1, 2, 3].filter(
+            (i) => !type || (i < 2 ? "game" : "windows") === type,
+          );
     return (
       genericTitle("我的作品", list.length) +
-      `<div class="lineTabs">${join(["全部", "游戏", "Windows 工具"], (t, i) => link(url("works", { type: ["", "game", "windows"][i] }), t, (type || "") === ["", "game", "windows"][i] ? "current" : ""))}</div><div class="two">${join(list, (i) => link(inWork(i), img(slugs[i], workNames[i]) + `<span><b>${workNames[i]}</b><small>${projects[i][0]} · ${["多人在线地产桌游", "经典 2.5D 牌桌", "桌面整理", "快捷操作"][i]}</small><strong>查看详情 ${icon("right")}</strong></span>${icon("out")}`, "glass work pane"))}</div>`
+      `<div class="lineTabs">${join(["全部", "游戏", "Windows 工具"], (t, i) => link(url("works", { type: ["", "game", "windows"][i] }), t, (type || "") === ["", "game", "windows"][i] ? "current" : ""))}</div><div class="two">${join(list, (i) => link(inWork(i), img(hasWorksSnapshot ? getProjects()[i].icon : slugs[i], workNames[i]) + `<span><b>${esc(workNames[i])}</b><small>${esc(projects[i][0])} · ${esc(hasWorksSnapshot ? getProjects()[i].listLabel : ["多人在线地产桌游", "经典 2.5D 牌桌", "桌面整理", "快捷操作"][i])}</small><strong>查看详情 ${icon("right")}</strong></span>${icon("out")}`, "glass work pane"))}</div>`
     );
   }
   function detail(i) {
+    const work = getProjects()[i];
     const p = projects[i],
       s = specs[i],
       gallery = galleries[i],
       logs = [[p[2], p[3]], ...histories[i]],
       selected = q.get("release") || "1";
+    const isPortal = hasWorksSnapshot ? work.slug === "portal" : i === 5;
+    const isPolytour = hasWorksSnapshot ? work.slug === "polytour" : i === 0;
+    const activeRelease = hasWorksSnapshot
+      ? workRelease(work, q.get("release"))
+      : undefined;
     const splits = [
       1,
       s.findIndex(
@@ -87,6 +102,93 @@ export function makeView({
       ),
       s.length,
     ];
+    const factItems =
+      hasWorksSnapshot && work.parameters.length
+        ? join(
+            work.parameters,
+            (param) =>
+              "<div><small>" +
+              esc(param.label) +
+              "</small>" +
+              join(param.values, (v) => "<span>" + esc(v) + "</span>") +
+              "</div>",
+          )
+        : join(
+            [0, 1],
+            (j) =>
+              "<div><small>" +
+              esc(s[splits[j]] ?? "") +
+              "</small>" +
+              join(
+                s.slice(splits[j] + 1, splits[j + 1]),
+                (v, k) =>
+                  "<span>" +
+                  (isPolytour
+                    ? icon(
+                        j
+                          ? ["layers", "peak", "spark"][k]
+                          : ["game", "people"][k],
+                      )
+                    : "") +
+                  esc(v) +
+                  "</span>",
+              ) +
+              "</div>",
+          );
+    const releaseItems = hasWorksSnapshot
+      ? (activeRelease ? "" : "<small>此版本暂无记录</small>") +
+        join(work.changelog, (entry, j) => {
+          const ver = entry.version
+            ? "<small>" + esc(entry.version) + "</small>"
+            : "";
+          const published = entry.date
+            ? '<time datetime="' +
+              entry.date +
+              '">' +
+              esc(dateText(entry.date)) +
+              "</time>"
+            : "";
+          const external = entry.releaseUrl
+            ? ext(entry.releaseUrl, "查看 Release", "pill")
+            : "";
+          return (
+            '<details id="' +
+            workAnchor(entry) +
+            '" data-log-id="' +
+            esc(entry.id) +
+            '" ' +
+            (entry === activeRelease ? "open" : "") +
+            "><summary>" +
+            (!j ? "<mark>最新</mark>" : "") +
+            esc(entry.title) +
+            ver +
+            "</summary><p>" +
+            esc(entry.description) +
+            "</p>" +
+            published +
+            (entry.markdown ? safeMarkdown(entry.markdown) : "") +
+            external +
+            "</details>"
+          );
+        })
+      : (logs.some((_, j) => String(j + 1) === selected)
+          ? ""
+          : "<small>此版本暂无记录</small>") +
+        "\n " +
+        join(
+          logs,
+          (entry, j) =>
+            '<details id="rel' +
+            (j + 1) +
+            '" ' +
+            (String(j + 1) === selected ? "open" : "") +
+            "><summary>" +
+            (!j ? "<mark>最新</mark>" : "") +
+            entry[0] +
+            "</summary><p>" +
+            entry[1] +
+            "</p></details>",
+        );
     return (
       back("works", "返回作品") +
       `<div class="detail">
@@ -95,11 +197,10 @@ export function makeView({
  <div class="thumbs">${gallery.length > 1 ? join(gallery, (key, j) => btn("thumb:" + j, img(key), j ? "" : "chosen", "查看插画 " + (j + 1))) : ""}</div>`,
    "gallery",
  )}
- <div class="glass pane info"><div class="identity">${img(gallery[0])}<div><h1>${i === 5 ? "个人主页" : p[0] + " " + workNames[i]}</h1><p>${s[0]}</p></div></div>
- <div class="acts">${i === 0 ? ext("https://play.duanap.cn", "开始游戏 " + icon("out"), "solid") : ""}${i === 5 ? link("", "回到首页", "pill") : ext("https://github.com/duanap/" + p[0], "GitHub " + icon("out"), "pill")}${btn("release", "更新日志", "accent")}</div>
- <div class="facts">${join([0, 1], (j) => `<div><small>${s[splits[j]]}</small>${join(s.slice(splits[j] + 1, splits[j + 1]), (v, k) => "<span>" + (i === 0 ? icon(j ? ["layers", "peak", "spark"][k] : ["game", "people"][k]) : "") + v + "</span>")}</div>`)}</div></div></div>
- <section class="glass pane releases"><h3>更新日志</h3>${logs.some((_, j) => String(j + 1) === selected) ? "" : "<small>此版本暂无记录</small>"}
- ${join(logs, (entry, j) => `<details id="rel${j + 1}" ${String(j + 1) === selected ? "open" : ""}><summary>${!j ? "<mark>最新</mark>" : ""}${entry[0]}</summary><p>${entry[1]}</p></details>`)}</section>`
+ <div class="glass pane info"><div class="identity">${img(hasWorksSnapshot ? work.icon : gallery[0])}<div><h1>${isPortal && !hasWorksSnapshot ? "个人主页" : esc(isPortal ? workNames[i] : p[0] + " " + workNames[i])}</h1><p>${esc(s[0])}</p></div></div>
+ <div class="acts">${work.online ? ext(work.online, (isPolytour ? "开始游戏 " : "在线体验 ") + icon("out"), "solid") : ""}${isPortal ? link("", "回到首页", "pill") : work.github ? ext(work.github, "GitHub " + icon("out"), "pill") : ""}${work.download ? ext(work.download, "下载", "pill") : ""}${btn("release", "更新日志", "accent")}</div>
+ <div class="facts">${factItems}</div></div></div>${hasWorksSnapshot && work.description ? '<section class="glass pane"><h3>详细介绍</h3>' + safeMarkdown(work.description) + "</section>" : ""}
+ <section class="glass pane releases"><h3>更新日志</h3>${releaseItems}</section>`
     );
   }
 
@@ -319,7 +420,7 @@ export function makeView({
         ? ext(esc(profile.contactUrl), "公开联系入口", "pill")
         : "";
     return `<section class="glass pane aboutHero">${img(profile.illustration, "窗边的书桌和三花猫")}<div><small>关于我</small><h1>你好，我是 <em>${esc(profile.name)}</em></h1>${aboutText}${ext(esc(profile.github), icon("git") + (hasManagedSite ? " GitHub " : " GitHub · duanap ") + icon("out"), "pill")}${contact}</div></section>
- <h2 class="aboutHeading">我在做的事</h2><div class="two">${join([0, 2], (i) => wrap(`<div class="collage">${img(i ? "autohidecn" : "board")}${img(i ? "mouseside" : "cards")}</div><div><h3>${i ? "让桌面更顺手" : "和朋友玩一局"}</h3><p>${i ? "把重复的桌面操作，变成一个顺手的小动作。" : "掷骰子、买地，或者围坐在一张牌桌旁。"}</p>${join([i, i + 1], (n) => link(inWork(n), projects[n][0] + " " + icon("out"), "accent"))}</div>`, "aboutItem"))}</div>
+ <h2 class="aboutHeading">我在做的事</h2><div class="two">${join([0, 2], (i) => wrap(`<div class="collage">${img(i ? "autohidecn" : "board")}${img(i ? "mouseside" : "cards")}</div><div><h3>${i ? "让桌面更顺手" : "和朋友玩一局"}</h3><p>${i ? "把重复的桌面操作，变成一个顺手的小动作。" : "掷骰子、买地，或者围坐在一张牌桌旁。"}</p>${hasWorksSnapshot ? join((i ? ["autohidecn", "mouseside"] : ["polytour", "hearts"]).map(getProjectBySlug).filter(Boolean), (work) => link("works/" + work.slug, esc(work.name) + " " + icon("out"), "accent")) : join([i, i + 1], (n) => link(inWork(n), projects[n][0] + " " + icon("out"), "accent"))}</div>`, "aboutItem"))}</div>
  ${wrap(img("leaf") + "偶尔写写设计和开发中的小事。" + link(blogPath, "读我的博客", "accent"), "aboutEnd")}`;
   }
 
@@ -338,9 +439,20 @@ export function makeView({
       html = works();
     } else if (main === "works" && activeWork >= 0 && !id) {
       section = "作品";
-      title = projects[activeWork][0];
+      const work = getProjects()[activeWork];
+      title =
+        (hasWorksSnapshot ? work.seoTitle : null) || projects[activeWork][0];
       html = detail(activeWork);
-      if (q.has("release")) focus = "rel" + Number(q.get("release"));
+      if (q.has("release")) {
+        const release = hasWorksSnapshot
+          ? workRelease(work, q.get("release"))
+          : undefined;
+        focus = hasWorksSnapshot
+          ? release
+            ? workAnchor(release)
+            : ""
+          : "rel" + Number(q.get("release"));
+      }
     } else if (route === blogPath + "/archive") {
       section = "动态";
       title = "文章归档";

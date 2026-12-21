@@ -7,7 +7,7 @@ import SiteFooter from "../components/SiteFooter.astro";
 import SharedDialog from "../components/SharedDialog.astro";
 import { makeView } from "../lib/view";
 import { artPath } from "../lib/art";
-import { site } from "../lib/content";
+import { site, hasWorksSnapshot, getProjectBySlug } from "../lib/content";
 import { hasManagedSite, managedSite, siteTitle } from "../lib/published-site";
 import { toRoutePath } from "../lib/routing";
 import { versionLabel, websiteVersion } from "../lib/version";
@@ -19,7 +19,8 @@ import "../styles/pages.css";
 interface Props { route?: string }
 const { route = "" } = Astro.props;
 const { html, title, section, activeArticle } = makeView({ route, art: artPath }).markup();
-const description = activeArticle?.snapshot?.description || activeArticle?.snapshot?.excerpt || activeArticle?.body[0][1] || site.profile.description;
+const activeWork = hasWorksSnapshot && route.startsWith("works/") ? getProjectBySlug(route.slice(6)) : undefined;
+const description = activeWork?.seoDescription || activeArticle?.snapshot?.description || activeArticle?.snapshot?.excerpt || activeArticle?.body[0][1] || site.profile.description;
 const documentTitle = (title ? title + " · " : "") + siteTitle + " " + versionLabel;
 ---
 <!doctype html>

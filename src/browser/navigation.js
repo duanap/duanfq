@@ -4,8 +4,9 @@ import { attachFriendApplication, bindLiveInteractions, showLiveDiscussion, togg
 import { $, all } from './dom';
 import { icon } from '../lib/icons';
 import { get, save } from '../lib/storage';
-import { projects, articles, getHomePosts, moments, groups, workNames, galleries, inWork, blogPath, social } from '../lib/content';
+import { projects, articles, getHomePosts, moments, groups, workNames, galleries, inWork, blogPath, social, hasWorksSnapshot, getProjectBySlug, getRecentChangelogs } from '../lib/content';
 import { makeView, heartKey } from '../lib/view';
+import { workReleasePath } from '../lib/published-works';
 import { fromRouteLocation, resolveLegacyLocation, toRoutePath } from '../lib/routing';
 import { art, mobile, like, dlg, page, active, songs, audio, song } from './home';
 import { versionLabel } from '../lib/version';
@@ -32,7 +33,7 @@ function modal(title,content){
 function doSearch(s){
  const term=s.trim().toLowerCase(),match=(...v)=>v.join(' ').toLowerCase().includes(term)
  const results=[
- ['作品',join(projects,(p,i)=>match(...p,workNames[i])?link(inWork(i),p[0]+' · '+workNames[i],'row'):'')],
+ ['作品',join(projects,(p,i)=>match(...p,workNames[i])?link(inWork(i),esc(p[0]+' · '+workNames[i]),'row'):'')],
  ['博客',join(articles,a=>match(a.title,a.tags,a.body)?link('blog/'+a.id,esc(a.title),'row'):'')],
  ['朋友圈',join(moments,a=>match(a.text,a.tags)?link(social+'/'+a.id,esc(a.text),'row'):'')],
  ['好站',join(groups,([cat,sites])=>join(sites,([n,d,h])=>match(cat,n,d)?ext('https://'+h,n+' · '+d,'row'):''))]]
@@ -117,6 +118,8 @@ function gotoHomeAction(n){
  if(n==='纪念日'&&hasManagedSite)return modal(managedSite.anniversary.name,img(managedSite.anniversary.figure)+'<p>'+esc($('#days')?.textContent||'0')+' 天</p>')
  if(n==='纪念日')return modal('纪念日',img('pair')+'<p>我们相恋了 '+$('#days').textContent+' 天。</p><small>示例日期从 2023 年 5 月 17 日起算。</small>')
  if(n==='窗边')return zoom(['scene0','pet-narrow'],0)
+ if(n.startsWith('work:')){const work=getProjectBySlug(n.slice(5));if(work)return visit('works/'+work.slug)}
+ if(n.startsWith('worklog:')){const [,slug,id]=n.split(':');if(getProjectBySlug(slug)?.changelog.some(log=>log.id===id))return visit(workReleasePath(slug,id))}
  if(/^p\d$/.test(n))return visit(inWork(+n[1]))
  if(/^r\d$/.test(n))return visit(inWork(+n[1])+'?release=1')
  if(/^b\d+$/.test(n)){const post=getHomePosts()[Number(n.slice(1))];if(post)return visit('blog/'+post.id)}
@@ -157,7 +160,7 @@ document.addEventListener('click',e=>{
   }
   return homeAction==='窗边'?zoom(moments[0].photos,0):visit(social)
  }
- if(target.dataset.go==='更新日志')return modal('更新日志',join([0,1,5],i=>link(inWork(i)+'?release=1',projects[i][0]+' · '+projects[i][2],'row')))
+ if(target.dataset.go==='更新日志')return modal('更新日志',hasWorksSnapshot ? join(getRecentChangelogs().slice(0,hasManagedSite?managedSite.home.updates:undefined),entry=>link(entry.path,esc(entry.workName+' · '+entry.title),'row')) : join([0,1,5],i=>link(inWork(i)+'?release=1',projects[i][0]+' · '+projects[i][2],'row')))
  return gotoHomeAction(target.dataset.go)
  }
  const [cmd,v,w]=target.dataset.action.split(':')
@@ -171,7 +174,7 @@ document.addEventListener('click',e=>{
  }
  if(cmd==='thumb')choose(+v)
  if(cmd==='projectZoom')zoom(galleries[activeWork],Math.max(0,all('.thumbs button').findIndex(b=>b.classList.contains('chosen'))))
- if(cmd==='release'){$('.releases details').open=true;$('.releases').scrollIntoView({block:'center',behavior:calm.matches?'auto':'smooth'})}
+ if(cmd==='release'){const first=$('.releases details');if(first)first.open=true;$('.releases').scrollIntoView({block:'center',behavior:calm.matches?'auto':'smooth'})}
  if(cmd==='month'){
  const [y,m]=$('.calendar').dataset.month.split('-').map(Number)
  currentMonth=new Date(Date.UTC(y,m-1+Number(v),1)).toISOString().slice(0,7)
