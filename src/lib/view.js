@@ -181,7 +181,8 @@ export function makeView({
     }
   }
   function love(id) {
-    if (liveInteractions) return btn("love:" + id, icon("heart") + "—", "", "正在读取点赞");
+    if (liveInteractions)
+      return btn("love:" + id, icon("heart") + "—", "", "正在读取点赞");
     const liked = get(heartKey(id)) === "true";
     return btn(
       "love:" + id,
@@ -304,7 +305,7 @@ export function makeView({
       icon("compass") +
       " 好站</h1>" +
       `<div class="lineTabs groups">${join(groups, ([label], i) => link(url("links", { group: i }), label, index === i ? "current" : ""))}</div>
- ${join(groups, ([label, rows], i) => `<section class="linkGroup" id="group${i}"${liveInteractions && label === "友链" ? ' data-live-friends' : ""}><h2>${label}　${rows.length}</h2>${rows.length ? '<div class="resources">' + join(rows, siteCard) + "</div>" : wrap("暂未收录友链。" + btn("friend", "交换友链", "pill"), "emptyFriend")}</section>`)}${btn("friend", "交换友链", "pill swap")}`
+ ${join(groups, ([label, rows], i) => `<section class="linkGroup" id="group${i}"${liveInteractions && label === "友链" ? " data-live-friends" : ""}><h2>${label}　${rows.length}</h2>${rows.length ? '<div class="resources">' + join(rows, siteCard) + "</div>" : wrap("暂未收录友链。" + btn("friend", "交换友链", "pill"), "emptyFriend")}</section>`)}${btn("friend", "交换友链", "pill swap")}`
     );
   }
   function about() {

@@ -1,0 +1,24 @@
+# 非正式 systemd 模板。仅供经授权的隔离 Linux 演练实例参考。
+# 每项路径与权限须先以实际临时环境核对，严禁直接安装到生产。
+[Unit]
+Description=Portal API isolated rehearsal
+After=network.target
+
+[Service]
+Type=simple
+User=portal-preview
+Group=portal-preview
+WorkingDirectory=/ABSOLUTE/REHEARSAL/source/apps/api
+EnvironmentFile=/ABSOLUTE/REHEARSAL/config/api.env
+ExecStart=/ABSOLUTE/NODE/bin/node src/server.ts
+Restart=no
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/ABSOLUTE/REHEARSAL/data
+UMask=0077
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

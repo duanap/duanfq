@@ -1,0 +1,48 @@
+# 隔离预演示例。仅监听回环，替换目录占位符，然后在独立实例执行 nginx -t。
+# 禁止把这一段直接覆盖生产已有 server 或主配置。
+server {
+    listen 127.0.0.1:18462;
+    server_name localhost 127.0.0.1;
+    root /ABSOLUTE/REHEARSAL/current;
+    index index.html;
+    autoindex off;
+    client_max_body_size 8m;
+
+    location /api/v1/ {
+        proxy_pass http://127.0.0.1:18460;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Proto "";
+        proxy_connect_timeout 3s;
+        proxy_read_timeout 30s;
+        proxy_no_cache 1;
+        proxy_cache_bypass 1;
+    }
+
+    location = /health {
+        proxy_pass http://127.0.0.1:18460/health;
+        proxy_no_cache 1;
+        proxy_cache_bypass 1;
+    }
+
+    location ^~ /admin/ {
+        try_files $uri $uri/ =404;
+        add_header X-Robots-Tag "noindex, nofollow" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Cache-Control "private, no-store" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'" always;
+    }
+
+    location ~ /\. {
+        return 404;
+    }
+
+    location / {
+        try_files $uri $uri/ =404;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    }
+
+    error_page 404 /404.html;
+}
