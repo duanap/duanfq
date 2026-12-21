@@ -1,0 +1,89 @@
+"""快速隔离凭证合同：不需要 Chromium，也不触发 Astro 大量重复构建。"""
+from hashlib import sha256
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import record_local_release as release
+
+SOURCE = "a" * 40
+
+
+def synthetic_builder(_db, site, *, node, live, mode, release_id, source_commit):
+    for name in release.NEEDED:
+        file = site / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(name + " " + release_id, encoding="utf-8")
+    hashes = {key: sha256(key.encode()).hexdigest() for key in release.SNAPSHOTS}
+    identity = "".join(f"{key}:{value}\n" for key, value in hashes.items())
+    return {"status": "isolated-candidate", "manifest": {
+        "format": 1, "mode": mode, "sourceCommit": source_commit,
+        "schemaVersion": 5, "contentRevision": sha256(identity.encode("ascii")).hexdigest(),
+        "releaseId": release_id, "snapshots": hashes, "builtAt": "2026-12-21T09:00:00.000Z",
+    }}
+
+
+class CandidateRecordTests(unittest.TestCase):
+    def setUp(self):
+        scratch = ROOT / "test-results"
+        scratch.mkdir(exist_ok=True)
+        isolated = TemporaryDirectory(prefix="recorded-release-unit-", dir=scratch)
+        self.addCleanup(isolated.cleanup)
+        self.root = Path(isolated.name)
+        head = patch.object(release, "clean_head", return_value=SOURCE)
+        self.addCleanup(head.stop)
+        head.start()
+
+    def save(self, id, previous=None, mode="preview", builder=synthetic_builder):
+        return release.record("unused-synthetic.sqlite", self.root/id, mode=mode, release_id=id,
+                              previous=previous, builder=builder)
+
+    def test_receipt_survives_and_previous_identity_is_verified(self):
+        a = self.save("old")
+        b = self.save("new", self.root/"old")
+        self.assertEqual(b["previousLocal"], release.prior_identity(a["candidate"]))
+        self.assertIsNone(b["deploymentId"])
+        self.assertEqual(b["validation"], "static-build-only")
+        self.assertEqual(release.verify(self.root/"new"), b)
+        self.assertFalse((self.root/"new"/"site"/release.RECEIPT).exists())
+        with self.assertRaises((release.PublishError, release.ops.OpsError)):
+            self.save("new")
+        self.assertEqual(release.verify(self.root/"new"), b)
+
+    def test_old_artifact_tampering_prevents_using_as_predecessor(self):
+        self.save("old")
+        (self.root/"old"/"site"/"index.html").write_text("modified", encoding="utf-8")
+        with self.assertRaisesRegex(release.PublishError, "SHA-256"):
+            self.save("new", self.root/"old")
+        self.assertFalse((self.root/"new").exists())
+
+    def test_build_failure_and_private_files_never_make_verified_candidate(self):
+        self.save("old")
+        previous = release.verify(self.root/"old")
+        def broken(*_args, **_kwargs):
+            raise release.PublishError("合成构建失败")
+        with self.assertRaisesRegex(release.PublishError, "合成构建失败"):
+            self.save("broken", self.root/"old", builder=broken)
+        self.assertFalse((self.root/"broken").exists())
+        def polluted(*args, **kwargs):
+            metadata = synthetic_builder(*args, **kwargs)
+            (args[1]/"Site.JSON").write_text("unfit", encoding="utf-8")
+            return metadata
+        with self.assertRaisesRegex(release.PublishError, "私有"):
+            self.save("polluted", self.root/"old", builder=polluted)
+        self.assertFalse((self.root/"polluted").exists())
+        self.assertEqual(release.verify(self.root/"old"), previous)
+
+    def test_another_mode_cannot_be_set_as_previous(self):
+        self.save("old", mode="production")
+        with self.assertRaisesRegex(release.PublishError, "不同构建模式"):
+            self.save("preview-new", self.root/"old")
+        self.assertFalse((self.root/"preview-new").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
