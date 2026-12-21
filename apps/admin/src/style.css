@@ -1,0 +1,152 @@
+:root {
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+  color: #193c32;
+  background: #f0f6f2;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+button,
+input,
+textarea {
+  font: inherit;
+}
+button {
+  min-height: 2.5rem;
+  padding: 0.35rem 0.7rem;
+  background: #fff;
+  color: inherit;
+  border: 1px solid #b9d0c5;
+  border-radius: 0.45rem;
+  cursor: pointer;
+}
+button[disabled] {
+  opacity: 0.48;
+  cursor: default;
+}
+button[aria-pressed="true"],
+button.primary {
+  background: #245b49;
+  color: white;
+}
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid #397e67;
+  outline-offset: 2px;
+}
+.signin,
+.admin {
+  width: min(calc(100% - 2rem), 69rem);
+  margin: 1.5rem auto;
+}
+.signin {
+  max-width: 27rem;
+  padding: 1.25rem;
+  background: white;
+  border-radius: 0.75rem;
+}
+header,
+nav,
+.actions {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+header {
+  justify-content: space-between;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(11rem, 1fr) minmax(0, 3fr);
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.workspace > section,
+.confirmation {
+  background: #fff;
+  border: 1px solid #dbe8e0;
+  padding: 1rem;
+  border-radius: 0.6rem;
+}
+label {
+  display: block;
+  margin-block: 0.65rem;
+}
+input,
+textarea {
+  display: block;
+  width: 100%;
+  margin-top: 0.2rem;
+  padding: 0.5rem;
+  border: 1px solid #97b9a9;
+  border-radius: 0.4rem;
+  background: #fff;
+  color: inherit;
+}
+textarea {
+  resize: vertical;
+}
+.entry,
+.row,
+small {
+  overflow-wrap: anywhere;
+}
+.row {
+  display: flex;
+  text-align: left;
+  flex-direction: column;
+  width: 100%;
+}
+.entries ul {
+  list-style: none;
+  padding: 0;
+}
+.entries li {
+  margin-block: 0.35rem;
+}
+.preview {
+  overflow-wrap: anywhere;
+  min-height: 12rem;
+  max-height: 30rem;
+  overflow: auto;
+  padding: 0.6rem;
+  border: 1px solid #dbe8e0;
+  margin-block: 0.7rem;
+}
+.preview pre {
+  overflow: auto;
+}
+.error {
+  color: #962b2e;
+}
+.feedback,
+.error {
+  min-height: 1.5rem;
+  margin: 0.5rem 0;
+}
+.confirmation {
+  margin-top: 1rem;
+}
+@media (max-width: 38rem) {
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+  h1 {
+    font-size: 1.45rem;
+  }
+}
+
+form fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
