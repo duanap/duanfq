@@ -20,6 +20,7 @@ NODE20_SOURCES = (
     "apps/api/src/web-session.ts",
     "apps/api/src/edge-cloud-public-entry.test.ts",
     "apps/api/src/imgbed-upload.test.ts",
+    "apps/api/src/makers-publish.ts",
 )
 
 
@@ -85,6 +86,7 @@ def rehearse(args):
 
     with TemporaryDirectory(prefix="edgeone-local-rehearsal-", dir=scratch) as compiled:
         env["PORTAL_WEB_SESSION_JS"] = compiled
+        env["PORTAL_MAKERS_PUBLISH_JS"] = str(Path(compiled) / "makers-publish.js")
         step("服务端和管理端类型", pnpm("-r", "typecheck"))
         step("本地 API", pnpm("--filter", "@duanfq/portal-api", "test"))
         step("PostgreSQL 迁移、发布和备份", pg("--test", *PG_TESTS))
@@ -100,14 +102,16 @@ def rehearse(args):
             "--rewriteRelativeImportExtensions", "--typeRoots", "apps/api/node_modules/@types",
             "--strict", "--skipLibCheck", "--outDir", compiled,
         ]):
-            step("Node20 会话、只读入口、图床", [
+            step("Node20 会话、只读入口、图床、发布", [
                 args.node20, "--test", "tests/web-session-contract.mjs",
+                "tests/makers-publish-sdk-contract.mjs",
                 str(Path(compiled) / "edge-cloud-public-entry.test.js"),
                 str(Path(compiled) / "imgbed-upload.test.js"),
             ])
         else:
-            results["Node20 会话、只读入口、图床"] = "blocked: compile failed"
+            results["Node20 会话、只读入口、图床、发布"] = "blocked: compile failed"
         step("本机静态归档", [sys.executable, "-B", "deploy/test_portal_release_archive.py"])
+        step("本机候选收据", [sys.executable, "-B", "tests/test_record_local_release.py"])
         step("隔离发布与 Astro 候选前进水位", [sys.executable, "-B", "tests/blog-worker-e2e.py"])
     print(json.dumps({"scope": "local-only", "checks": results}, ensure_ascii=False, indent=2))
     return 0 if all(value == "passed" for value in results.values()) else 1
