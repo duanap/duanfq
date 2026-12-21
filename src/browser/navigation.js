@@ -1,9 +1,10 @@
+import { hasManagedSite, managedSite, siteTitle } from '../lib/published-site';
 import { liveInteractions } from '../lib/live-mode';
 import { attachFriendApplication, bindLiveInteractions, showLiveDiscussion, toggleLiveReaction } from './live-interactions';
 import { $, all } from './dom';
 import { icon } from '../lib/icons';
 import { get, save } from '../lib/storage';
-import { projects, articles, getFeaturedPosts, moments, groups, workNames, galleries, inWork, blogPath, social } from '../lib/content';
+import { projects, articles, getHomePosts, moments, groups, workNames, galleries, inWork, blogPath, social } from '../lib/content';
 import { makeView, heartKey } from '../lib/view';
 import { fromRouteLocation, resolveLegacyLocation, toRoutePath } from '../lib/routing';
 import { art, mobile, like, dlg, page, active, songs, audio, song } from './home';
@@ -38,6 +39,7 @@ function doSearch(s){
  $('#results').innerHTML=join(results,([k,v])=>v?'<h4>'+k+'</h4>'+v:'')||'<p>没有找到相关内容，换个关键词试试。</p>'
 }
 function openSearch(){
+ if(!managedSite.search)return
  modal('搜索','<input type="search" placeholder="搜索作品、博客、朋友圈、好站" aria-label="搜索内容"><div id="results"></div>')
  const box=$('#page input');box.focus();box.oninput=()=>doSearch(box.value);doSearch('')
 }
@@ -50,7 +52,7 @@ function dismiss(){if(history.state?.zoom)history.back();else closeDialog()}
 $('#close').onclick=dismiss
 dlg.oncancel=e=>{e.preventDefault();dismiss()}
 dlg.onclick=e=>{const b=dlg.getBoundingClientRect();if(e.target===dlg&&(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom))dismiss()}
-function showMini(){mini.hidden=!route||audio.paused;mini.innerHTML=icon('pause')+songs[song];mini.ariaLabel='暂停 '+songs[song]}
+function showMini(){mini.hidden=!route||audio.paused;mini.innerHTML=icon('pause')+(songs[song]||'');mini.ariaLabel='暂停 '+(songs[song]||'')}
 mini.onclick=()=>audio.pause();for(const event of ['play','pause','loadeddata'])audio.addEventListener(event,showMini)
 function highlight(){
  const els=all('.copy section')
@@ -94,8 +96,8 @@ function render(restore=false){
  view.innerHTML=html
  bindLiveInteractions(view,route)
  window.bindPanes?.()
- active(section);document.title=(title?title+' · ':'')+'duanfq · 个人门户 '+versionLabel
- like.ariaPressed=get('like')||'false'
+ active(section);document.title=(title?title+' · ':'')+siteTitle+' '+versionLabel
+ if(like)like.ariaPressed=get('like')||'false'
  showMini()
  if(!restore)history.replaceState({from:old,local:!!old,path:current},'')
  const pos=restore||Object.values(last).includes(current)&&old.startsWith('activity/')&&route!==old.split('?')[0]?offsets.get(current)||0:0
@@ -111,11 +113,12 @@ function render(restore=false){
 window.onpopstate=e=>{if(dlg.open&&dlg.classList.contains('zoomed')){closeDialog();return}if(e.state?.zoom&&album.length){dlg.classList.add('zoomed');modal('插画预览',img(album[photoIndex]));return}render(!!e.state?.path||e.state?.path==='')}
 function gotoHomeAction(n){
  if(n==='搜索')return openSearch()
+ if(n==='纪念日'&&hasManagedSite)return modal(managedSite.anniversary.name,img(managedSite.anniversary.figure)+'<p>'+esc($('#days')?.textContent||'0')+' 天</p>')
  if(n==='纪念日')return modal('纪念日',img('pair')+'<p>我们相恋了 '+$('#days').textContent+' 天。</p><small>示例日期从 2023 年 5 月 17 日起算。</small>')
  if(n==='窗边')return zoom(['scene0','pet-narrow'],0)
  if(/^p\d$/.test(n))return visit(inWork(+n[1]))
  if(/^r\d$/.test(n))return visit(inWork(+n[1])+'?release=1')
- if(/^b\d+$/.test(n)){const post=getFeaturedPosts()[Number(n.slice(1))];if(post)return visit('blog/'+post.id)}
+ if(/^b\d+$/.test(n)){const post=getHomePosts()[Number(n.slice(1))];if(post)return visit('blog/'+post.id)}
  if(n.startsWith('#')){
  const tag=n.slice(1),both=articles.some(a=>a.tags.includes(tag)),other=moments.some(a=>a.tags.includes(tag))
  return visit(url(both&&(!other||get('tab')!=='moments')?blogPath:social,{tag}))

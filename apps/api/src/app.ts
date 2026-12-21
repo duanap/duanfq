@@ -1,3 +1,4 @@
+import { siteSettingsRoutes } from "./site-settings-routes.ts";
 import { scheduleRoutes } from "./schedule-routes.ts";
 import { mediaRoutes } from "./media-routes.ts";
 import type { makeLocalMedia } from "./media.ts";
@@ -401,6 +402,15 @@ export async function makeApp({
     );
   }
   scheduleRoutes(app, {
+    store,
+    now,
+    authorizeRead: auth,
+    authorizeWrite: protectedWrite,
+    fail: (status, message) => {
+      throw new RequestError(status, message);
+    },
+  });
+  siteSettingsRoutes(app, {
     store,
     now,
     authorizeRead: auth,

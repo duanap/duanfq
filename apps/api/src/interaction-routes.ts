@@ -181,6 +181,7 @@ export function interactionRoutes(
       privateResponse(reply);
       checkOrigin(request);
       const document = requireTopic(request.params);
+      if (!store.interactions.policy("likes")) return fail(403, "点赞已关闭");
       let token = currentVisitor(request);
       if (!token) {
         if (!request.body.active)
@@ -256,17 +257,18 @@ export function interactionRoutes(
     return ok({
       comments: store.interactions.policy("comments"),
       friends: store.interactions.policy("friends"),
+      likes: store.interactions.policy("likes"),
     });
   });
   app.put<{
-    Params: { type: "comments" | "friends" };
+    Params: { type: "comments" | "friends" | "likes" };
     Body: { enabled: boolean };
   }>(
     "/api/v1/admin/interactions/policy/:type",
     {
       schema: {
         params: shape({
-          type: { type: "string", enum: ["comments", "friends"] },
+          type: { type: "string", enum: ["comments", "friends", "likes"] },
         }),
         body: shape({ enabled: flag }),
       },

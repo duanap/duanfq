@@ -1,3 +1,8 @@
+import {
+  seedSettings,
+  settingsMigration,
+  siteSettingsStore,
+} from "./site-settings.ts";
 import { publicationSchedule, scheduleMigration } from "./schedule.ts";
 import { createMediaIndex, mediaMigration } from "./media.ts";
 import { DatabaseSync } from "node:sqlite";
@@ -88,11 +93,15 @@ export function openStore(path: string) {
       const version = Number(
         db.prepare("PRAGMA user_version").get()?.user_version,
       );
-      if (version > 4) throw new Error("数据库版本较新，安全停止");
+      if (version > 5) throw new Error("数据库版本较新，安全停止");
       if (version === 0) db.exec(migrationOne);
       if (version < 2) db.exec(interactionMigration);
       if (version < 3) db.exec(mediaMigration);
       if (version < 4) db.exec(scheduleMigration);
+      if (version < 5) {
+        db.exec(settingsMigration);
+        seedSettings(db);
+      }
     });
   } catch (error) {
     db.close();
@@ -160,6 +169,7 @@ export function openStore(path: string) {
   );
   return {
     schedule,
+    siteSettings: siteSettingsStore(db, transaction),
     interactions: openInteractions(db, transaction),
     media: createMediaIndex(db, transaction),
     close: () => db.close(),

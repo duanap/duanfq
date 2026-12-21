@@ -208,3 +208,13 @@ form fieldset {
 .media-library fieldset {
   min-width: 0;
 }
+
+.site-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem .9rem;}
+.site-fields select {font:inherit;width:100%;padding:.4rem;background:#fff;color:inherit;border:1px solid #97b9a9;border-radius:.4rem;}
+.site-toggle {display:flex;align-items:center;gap:.45rem;}
+.site-toggle input {width:auto;margin:0;}
+.site-editor legend {font-weight:650;}
+.site-editor fieldset {min-width:0;}
+.site-policies,.site-track-list {margin:1rem 0;}
+.site-track-list {grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:.5rem;}
+@media(max-width:38rem){.site-fields {grid-template-columns:1fr;}}

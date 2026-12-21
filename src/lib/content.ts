@@ -1,3 +1,4 @@
+import { hasManagedSite, managedSite } from "./published-site";
 import type {
   BlogPost,
   LinkCategory,
@@ -166,7 +167,14 @@ export const groups = linkGroups.map((group) => [
   group.items.map((item) => [item.name, item.description, item.host]),
 ]);
 export const cats = articles.map((post) => post.category);
-export const homePosts = getFeaturedPosts().map((post) => [
+export const getHomePosts = () =>
+  hasManagedSite
+    ? [
+        ...getFeaturedPosts(),
+        ...getBlogPosts().filter((post) => !post.featured),
+      ].slice(0, managedSite.home.recentBlogs)
+    : getFeaturedPosts();
+export const homePosts = getHomePosts().map((post) => [
   post.title,
   post.date.slice(5),
 ]);
@@ -174,11 +182,13 @@ export const inWork = (i: number) => "works/" + slugs[i];
 export const blogPath = "activity/blog";
 export const social = "activity/moments";
 
-export const musicTracks: MusicTrack[] = [
-  "草地微风",
-  "窗边小调",
-  "月下萤火",
-].map((title, i) => ({ title, src: "/assets/audio/song" + i + ".mp3" }));
+export const musicTracks: (MusicTrack & { author?: string; cover?: string })[] =
+  hasManagedSite
+    ? managedSite.music.tracks
+    : ["草地微风", "窗边小调", "月下萤火"].map((title, i) => ({
+        title,
+        src: "/assets/audio/song" + i + ".mp3",
+      }));
 export const navigation: NavigationItem[] = [
   { label: "首页", route: "", icon: "home" },
   { label: "作品", route: "works", icon: "game" },
@@ -188,12 +198,12 @@ export const navigation: NavigationItem[] = [
 ];
 
 export const site: SiteConfig = {
-  origin: "https://duanap.cn",
+  origin: managedSite.origin,
   profile: {
-    name: "duanfq",
-    description: "用代码和创意，做一些有趣的游戏与小作品。",
+    name: managedSite.profile.name,
+    description: managedSite.description,
   },
-  anniversary: { since: "2023-05-17" },
+  anniversary: { since: managedSite.anniversary.since },
 };
 
 export const staticRoutes = [

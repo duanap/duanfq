@@ -155,8 +155,8 @@ def read_db(raw):
 
 def assert_schema(conn):
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    if version not in {1, 2, 3, 4}:
-        raise PublishError("只支持已核实的 SQLite v1–v4 内容架构")
+    if version not in {1, 2, 3, 4, 5}:
+        raise PublishError("只支持已核实的 SQLite v1–v5 内容架构")
     expected = {
         "documents": {"id", "kind", "slug", "title", "markdown", "revision", "updated_at", "deleted_at"},
         "revisions": {"document_id", "revision", "slug", "title", "markdown", "created_at"},

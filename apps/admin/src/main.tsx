@@ -1,3 +1,4 @@
+import SiteEditor from "./site-editor";
 import PublishTime from "./publish-time";
 import MediaLibrary from "./media-library";
 import Moderation from "./moderation";
@@ -82,6 +83,8 @@ function App() {
   const [tab, setTab] = useState<Kind>("post");
   const [moderation, setModeration] = useState(false);
   const [media, setMedia] = useState(false);
+  const [siteSettings, setSiteSettings] = useState(false);
+  const [siteDirty, setSiteDirty] = useState(false);
   const [data, setData] = useState<Article[]>([]);
   const [entry, setEntry] = useState<Article | null>(null);
   const [page, setPage] = useState(1);
@@ -120,7 +123,7 @@ function App() {
     };
   }, []);
   useEffect(() => {
-    if (!csrf || moderation || media) return;
+    if (!csrf || moderation || media || siteSettings) return;
     let active = true;
     request<List<Article>>(`/content?kind=${tab}&page=${page}`)
       .then((result) => {
@@ -135,7 +138,7 @@ function App() {
     return () => {
       active = false;
     };
-  }, [tab, page, csrf, moderation, media]);
+  }, [tab, page, csrf, moderation, media, siteSettings]);
 
   function reset(state?: Article) {
     setEntry(state ?? null);
@@ -149,7 +152,7 @@ function App() {
     setConfirm(null);
   }
   function permitChange() {
-    return !changed || window.confirm("放弃未保存的修改？");
+    return (!changed && !siteDirty) || window.confirm("放弃未保存的修改？");
   }
   async function write<T>(
     suffix: string,
@@ -317,10 +320,16 @@ function App() {
           <button
             key={kind}
             disabled={busy}
-            aria-pressed={!moderation && !media && tab === kind}
+            aria-pressed={
+              !moderation && !media && !siteSettings && tab === kind
+            }
             onClick={() => {
-              if ((moderation || media || tab !== kind) && permitChange()) {
+              if (
+                (moderation || media || siteSettings || tab !== kind) &&
+                permitChange()
+              ) {
                 setModeration(false);
+                setSiteSettings(false);
                 setMedia(false);
                 setTab(kind);
                 setData([]);
@@ -341,6 +350,7 @@ function App() {
             if (!moderation && permitChange()) {
               reset();
               setModeration(true);
+              setSiteSettings(false);
               setMedia(false);
               status("");
             }
@@ -356,15 +366,38 @@ function App() {
               reset();
               setModeration(false);
               setMedia(true);
+              setSiteSettings(false);
               status("");
             }
           }}
         >
           媒体库
         </button>
+        <button
+          disabled={busy}
+          aria-pressed={siteSettings}
+          onClick={() => {
+            if (!siteSettings && permitChange()) {
+              reset();
+              setMedia(false);
+              setModeration(false);
+              setSiteSettings(true);
+              status("");
+            }
+          }}
+        >
+          站点设置
+        </button>
       </nav>
       {message}
-      {media ? (
+      {siteSettings ? (
+        <SiteEditor
+          csrf={csrf}
+          request={request}
+          onUnauthorized={() => setCsrf(null)}
+          onDirty={setSiteDirty}
+        />
+      ) : media ? (
         <MediaLibrary
           csrf={csrf}
           request={request}

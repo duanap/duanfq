@@ -1,3 +1,4 @@
+import { hasManagedSite, managedSite } from "./published-site";
 import { liveInteractions } from "./live-mode";
 import { icon } from "./icons";
 import { safeMarkdown } from "./published-blog";
@@ -309,7 +310,15 @@ export function makeView({
     );
   }
   function about() {
-    return `<section class="glass pane aboutHero">${img("desk", "窗边的书桌和三花猫")}<div><small>关于我</small><h1>你好，我是 <em>duanfq</em></h1><p>喜欢做能和朋友一起玩的游戏，<br>也写一些让日常操作更顺手的小工具。</p>${ext("https://github.com/duanap", icon("git") + " GitHub · duanap " + icon("out"), "pill")}</div></section>
+    const profile = managedSite.profile;
+    const aboutText = hasManagedSite
+      ? safeMarkdown(profile.about)
+      : "<p>喜欢做能和朋友一起玩的游戏，<br>也写一些让日常操作更顺手的小工具。</p>";
+    const contact =
+      hasManagedSite && profile.showContact
+        ? ext(esc(profile.contactUrl), "公开联系入口", "pill")
+        : "";
+    return `<section class="glass pane aboutHero">${img(profile.illustration, "窗边的书桌和三花猫")}<div><small>关于我</small><h1>你好，我是 <em>${esc(profile.name)}</em></h1>${aboutText}${ext(esc(profile.github), icon("git") + (hasManagedSite ? " GitHub " : " GitHub · duanap ") + icon("out"), "pill")}${contact}</div></section>
  <h2 class="aboutHeading">我在做的事</h2><div class="two">${join([0, 2], (i) => wrap(`<div class="collage">${img(i ? "autohidecn" : "board")}${img(i ? "mouseside" : "cards")}</div><div><h3>${i ? "让桌面更顺手" : "和朋友玩一局"}</h3><p>${i ? "把重复的桌面操作，变成一个顺手的小动作。" : "掷骰子、买地，或者围坐在一张牌桌旁。"}</p>${join([i, i + 1], (n) => link(inWork(n), projects[n][0] + " " + icon("out"), "accent"))}</div>`, "aboutItem"))}</div>
  ${wrap(img("leaf") + "偶尔写写设计和开发中的小事。" + link(blogPath, "读我的博客", "accent"), "aboutEnd")}`;
   }

@@ -52,7 +52,7 @@ export const interactionMigration = `
 `;
 
 export function openInteractions(db: DatabaseSync, transaction: Transaction) {
-  const policy = (type: "comments" | "friends") =>
+  const policy = (type: "comments" | "friends" | "likes") =>
     db.prepare("SELECT enabled FROM interaction_policy WHERE key=?").get(type)
       ?.enabled === 1;
   const threadOpen = (document: number) =>
@@ -105,7 +105,7 @@ export function openInteractions(db: DatabaseSync, transaction: Transaction) {
     topic,
     threadOpen,
     configure: (
-      type: "comments" | "friends",
+      type: "comments" | "friends" | "likes",
       enabled: boolean,
       admin: number,
       now: number,

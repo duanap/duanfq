@@ -8,6 +8,7 @@ import SharedDialog from "../components/SharedDialog.astro";
 import { makeView } from "../lib/view";
 import { artPath } from "../lib/art";
 import { site } from "../lib/content";
+import { hasManagedSite, managedSite, siteTitle } from "../lib/published-site";
 import { toRoutePath } from "../lib/routing";
 import { versionLabel, websiteVersion } from "../lib/version";
 import "../styles/glass.css";
@@ -19,19 +20,21 @@ interface Props { route?: string }
 const { route = "" } = Astro.props;
 const { html, title, section, activeArticle } = makeView({ route, art: artPath }).markup();
 const description = activeArticle?.snapshot?.description || activeArticle?.snapshot?.excerpt || activeArticle?.body[0][1] || site.profile.description;
-const documentTitle = (title ? title + " · " : "") + "duanfq · 个人门户 " + versionLabel;
+const documentTitle = (title ? title + " · " : "") + siteTitle + " " + versionLabel;
 ---
 <!doctype html>
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    {hasManagedSite && <meta name="portal-default-theme" content={managedSite.theme}>}
     <script is:inline>
       (() => {
         const prefersDark = matchMedia("(prefers-color-scheme: dark)").matches;
         let theme;
         try { theme = localStorage.getItem("mint.mode"); } catch {}
-        document.documentElement.classList.toggle("dark", theme ? theme === "dark" : prefersDark);
+        const configured=document.querySelector('meta[name="portal-default-theme"]')?.content;
+        document.documentElement.classList.toggle("dark", theme ? theme === "dark" : configured && configured!=="system" ? configured==="dark" : prefersDark);
       })();
     </script>
     <title>{documentTitle}</title>
@@ -39,13 +42,16 @@ const documentTitle = (title ? title + " · " : "") + "duanfq · 个人门户 " 
     <meta property="og:title" content={documentTitle}>
     <meta property="og:description" content={description}>
     <link rel="canonical" href={new URL(toRoutePath(route), site.origin)}>
-    <link rel="icon" href="/assets/art/light/leaf.svg">
+    <link rel="icon" href={managedSite.favicon==="leaf"?"/assets/art/light/leaf.svg":"/assets/art/light/"+managedSite.favicon+".png"}>
+    {hasManagedSite && <meta property="og:image" content={new URL(artPath(managedSite.shareImage),site.origin)}>}
+    {managedSite.rss && <link rel="alternate" type="application/rss+xml" href="/rss.xml">}
   </head>
   <body class:list={{ inside: !!route }}>
     <BackgroundGarden />
     <div class="layout">
       <SiteHeader section={section} />
       <main>
+        {hasManagedSite && managedSite.maintenanceNotice && <p role="status" class="glass portal-notice">{managedSite.maintenanceNotice}</p>}
         <HomeView />
         <MusicPlayer />
         <div id="view" hidden={!route} set:html={html}></div>

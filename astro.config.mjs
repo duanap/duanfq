@@ -17,6 +17,18 @@ function readBlogSnapshot() {
 }
 
 const blogSnapshot = readBlogSnapshot();
+function readSiteSnapshot() {
+  const file = process.env.PORTAL_SITE_SNAPSHOT;
+  if (file == null) return null;
+  if (
+    !isAbsolute(file) ||
+    !statSync(file).isFile() ||
+    statSync(file).size > 64 * 1024
+  )
+    throw new Error("只能使用体积受限的本地站点设置快照");
+  return JSON.parse(readFileSync(file, "utf-8"));
+}
+const siteSnapshot = readSiteSnapshot();
 
 export default defineConfig({
   integrations: [react()],
@@ -26,6 +38,9 @@ export default defineConfig({
   build: { inlineStylesheets: "never" },
   vite: {
     build: { cssMinify: false },
-    define: { __PORTAL_BLOG_SNAPSHOT__: JSON.stringify(blogSnapshot) },
+    define: {
+      __PORTAL_BLOG_SNAPSHOT__: JSON.stringify(blogSnapshot),
+      __PORTAL_SITE_SNAPSHOT__: JSON.stringify(siteSnapshot),
+    },
   },
 });

@@ -1,16 +1,17 @@
 ---
 import { navigation } from "../lib/content";
 import { icon } from "../lib/icons";
+import { managedSite } from "../lib/published-site";
 
 const { section } = Astro.props;
 ---
 <header class="glass">
-  <button class="brand" data-go="首页"><img data-art="leaf" alt=""><b>duanfq</b></button>
+  <button class="brand" data-go="首页"><img data-art="leaf" alt=""><b>{managedSite.shortName}</b></button>
   <nav aria-label="主导航">
     {navigation.map(item => <button data-go={item.label} aria-current={item.label === section ? "page" : undefined}><Fragment set:html={icon(item.icon)} />{item.label}</button>)}
   </nav>
   <div class="tools">
-    <button data-go="搜索" aria-label="搜索" data-icon="search"></button>
+    {managedSite.search && <button data-go="搜索" aria-label="搜索" data-icon="search"></button>}
     <button id="theme" aria-label="切换深色模式"></button>
   </div>
 </header>
