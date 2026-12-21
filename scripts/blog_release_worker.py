@@ -69,6 +69,28 @@ def freeze_database(database,target):
         raise JobError("隔离练习数据库超过 64 MiB，拒绝将它用于此运行器")
 
 
+def publication_generation(database):
+    with closing(read_db(database)) as conn:
+        return conn.execute(
+            "SELECT COALESCE(MAX(e.id), 0) FROM publication_events e "
+            "JOIN documents d ON d.id=e.document_id WHERE d.kind='post'"
+        ).fetchone()[0]
+
+
+def stale_publication(database, current_ready, snapshot, generation):
+    if current_ready.exists():
+        previous = json.loads(current_ready.read_text(encoding="utf-8"))
+        prior = previous.get("publicationGeneration")
+        if type(prior) is not int or prior < 0:
+            # 旧清单没有单调水位，不能安全断定其先后。保留此目录。
+            return "unverified-previous-generation"
+        if generation < prior or (
+            generation == prior and snapshot != previous.get("snapshotSha256")
+        ):
+            return "superseded"
+    return "superseded" if publication_generation(database) != generation else None
+
+
 def process_once(database,output,*,node="node",retry_failed=False,build=build_candidate,commit_fn=exact_commit):
     folder=choose_root(output)
     commit=commit_fn()
@@ -78,6 +100,7 @@ def process_once(database,output,*,node="node",retry_failed=False,build=build_ca
         try:
             freeze_database(database,temp_db)
             snapshot=read_snapshot(temp_db)
+            generation=publication_generation(temp_db)
         except (PublishError,OSError,SQLiteError,JobError):
             return {"status":"invalid-input","message":"快照校验失败；未触碰已有候选"}
         snapshot_digest=sha256(encode(snapshot)).hexdigest()
@@ -85,18 +108,23 @@ def process_once(database,output,*,node="node",retry_failed=False,build=build_ca
         identity=sha256(f"{commit}\0{int(active_mode)}\0{snapshot_digest}".encode("ascii")).hexdigest()
         destination=folder/("blog-"+identity)
         state=folder/("result-"+identity+".json")
+        latest=folder/"latest-ready.json"
+        blocked=stale_publication(database,latest,snapshot_digest,generation)
+        if blocked:
+            return {"status":blocked, "publicationGeneration":generation}
         if destination.exists():
             metadata=json.loads((destination/"build.json").read_text(encoding="utf-8"))
             if metadata.get("identity")!=identity or not (destination/"site/index.html").is_file():
                 raise JobError("已存在状态与候选产物不一致；未自动覆盖")
-            atomic_json(folder/"latest-ready.json",metadata)
-            return {**metadata,"status":"unchanged"}
+            checked={**metadata,"publicationGeneration":generation}
+            atomic_json(latest,checked)
+            return {**checked,"status":"unchanged"}
         previous=json.loads(state.read_text(encoding="utf-8")) if state.exists() else {}
         if previous.get("status")=="failed" and not retry_failed:
             return {**previous,"status":"failed-without-rerun"}
         if previous.get("status")=="running" and not retry_failed:
             return {**previous,"status":"interrupted-without-rerun"}
-        meta={"commit":commit,"identity":identity,"snapshotSha256":snapshot_digest,"itemCount":len(snapshot["posts"]),"liveInteractions":active_mode}
+        meta={"commit":commit,"identity":identity,"snapshotSha256":snapshot_digest,"itemCount":len(snapshot["posts"]),"liveInteractions":active_mode,"publicationGeneration":generation}
         atomic_json(state,{**meta,"status":"running"})
         ready=work/"ready"
         ready.mkdir()
@@ -110,8 +138,13 @@ def process_once(database,output,*,node="node",retry_failed=False,build=build_ca
         success={**meta,"status":"ready","directory":destination.name}
         atomic_json(ready/"build.json",success)
         os.rename(ready,destination)
+        blocked=stale_publication(database,latest,snapshot_digest,generation)
+        if blocked:
+            result={**success,"status":blocked}
+            atomic_json(state,result)
+            return result
         atomic_json(state,success)
-        atomic_json(folder/"latest-ready.json",success)
+        atomic_json(latest,success)
         return success
 
 
