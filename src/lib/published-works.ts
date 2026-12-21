@@ -1,4 +1,11 @@
-import rawProjects from "../content/projects.json";
+declare const __PORTAL_WORKS_AUTHORS__: {
+  projects: (Omit<Project, "changelog"> & { sort: number })[];
+  changelogs: (ProjectChangelog & {
+    id: string;
+    project: string;
+    legacyNumber: number;
+  })[];
+};
 import type {
   Project,
   ProjectCategory,
@@ -49,7 +56,7 @@ export type PublishedWork = Omit<Project, "changelog"> & {
   parameters: { label: string; values: string[] }[];
 };
 
-const original = rawProjects as Project[];
+const original = __PORTAL_WORKS_AUTHORS__;
 const listLabels: Record<string, string> = {
   polytour: "多人在线地产桌游",
   hearts: "经典 2.5D 牌桌",
@@ -58,7 +65,19 @@ const listLabels: Record<string, string> = {
 };
 const homeOrder: Record<string, number> = { polytour: 1, hearts: 2, portal: 3 };
 
-const legacy: PublishedWork[] = original.map((p, i) => ({
+const legacyChangelogs: PublishedLog[] = original.changelogs.map((log) => ({
+  ...log,
+  revision: 1,
+  version: null,
+  date: null,
+  markdown: "",
+  type: "更新",
+  formal: false,
+  homeOrder: log.legacyNumber === 1 ? (homeOrder[log.project] ?? null) : null,
+  releaseUrl: null,
+  sort: log.legacyNumber,
+}));
+const legacy: PublishedWork[] = original.projects.map((p) => ({
   ...p,
   revision: 1,
   description: "",
@@ -72,7 +91,7 @@ const legacy: PublishedWork[] = original.map((p, i) => ({
   featuredOrder: ["polytour", "hearts"].includes(p.slug)
     ? homeOrder[p.slug]
     : null,
-  sort: i + 1,
+  sort: p.sort,
   listLabel: listLabels[p.slug] ?? p.summary,
   visible: true,
   techStack: [],
@@ -94,21 +113,7 @@ const legacy: PublishedWork[] = original.map((p, i) => ({
         string
       >
     )[p.slug] ?? p.gallery[0],
-  changelog: p.changelog.map((log, j) => ({
-    ...log,
-    id: p.slug + "-update-" + (j + 1),
-    project: p.slug,
-    revision: 1,
-    version: null,
-    date: null,
-    markdown: "",
-    type: "更新",
-    formal: false,
-    homeOrder: j === 0 ? (homeOrder[p.slug] ?? null) : null,
-    releaseUrl: null,
-    sort: j + 1,
-    legacyNumber: j + 1,
-  })),
+  changelog: legacyChangelogs.filter((log) => log.project === p.slug),
 }));
 
 function invalid(name: string): never {
@@ -305,9 +310,7 @@ export function resolveWorks(input: unknown) {
   const visibleIds = new Set(visible.map((p) => p.slug));
   if (updates.some((r) => !visibleIds.has(r.project)))
     return invalid("无公开关联作品");
-  const legacyLogs = legacy
-    .flatMap((project) => project.changelog)
-    .filter((r) => !hiddenLogs.has(r.id));
+  const legacyLogs = legacyChangelogs.filter((r) => !hiddenLogs.has(r.id));
   return visible.map((project) => ({
     ...project,
     changelog: [...legacyLogs, ...updates]

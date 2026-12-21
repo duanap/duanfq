@@ -2,6 +2,7 @@ import { defineConfig } from "astro/config";
 import react from "@astrojs/react";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { worksAuthorProjection } from "./scripts/works-author-projection.mjs";
 
 function readSnapshot(file, name, limit = 2 * 1024 * 1024) {
   if (file == null) return null;
@@ -38,6 +39,15 @@ const managedMomentIds = new Set(momentsSnapshot?.managed);
 const fallbackMoments = authorMoments.filter(
   (entry) => !managedMomentIds.has(entry.id),
 );
+const worksAuthors = worksAuthorProjection(
+  JSON.parse(
+    readFileSync(
+      new URL("./src/content/projects.json", import.meta.url),
+      "utf8",
+    ),
+  ),
+  worksSnapshot,
+);
 
 export default defineConfig({
   integrations: [react()],
@@ -56,6 +66,7 @@ export default defineConfig({
         authorMoments.map((entry) => entry.id),
       ),
       __PORTAL_MOMENTS_AUTHOR_FALLBACK__: JSON.stringify(fallbackMoments),
+      __PORTAL_WORKS_AUTHORS__: JSON.stringify(worksAuthors),
     },
   },
 });

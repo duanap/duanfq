@@ -32,3 +32,9 @@ python -B scripts/works_publish.py build-candidate --database /absolute/works.sq
 ## 管理端补验
 
 现有隔离 API/React 测试夹具上，pnpm --filter @duanfq/portal-admin build 后执行 python -B tests/works-admin-e2e.py。真实浏览器填写结构化项目和日志，自定义字段进入公库，草稿公共 404，实际 SQLite 过滤、排序及清除通过。
+
+## 撤下后不残留静态正文
+
+Astro 在把数据交给 Vite 之前，先把受管作品的旧作者稿、已撤下作品全组日志、受管独立日志从作者回退数据移除。浏览器模块不再直接导入原项目 JSON。仍公开且独立的老日志保留原数字锚点，不依赖当前排序。
+
+执行 node --test tests/works-author-projection.test.mjs 验证构建期投影规则；作品 Chromium 复验还会遍历每个真实候选的 HTML、JS、JSON 和 XML，检查正例与撤下/替换的原作者独有文本，包含 JS Unicode 转义及 HTML 实体。源码仓库仍保留原始数据用于私有迁移和历史回溯；此项不代表删除已在外部缓存或下载的旧版本。

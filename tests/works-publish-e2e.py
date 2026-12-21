@@ -3,6 +3,7 @@ from contextlib import closing, contextmanager
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
+from html import unescape
 import json
 import os
 from pathlib import Path
@@ -93,6 +94,21 @@ def serve(directory):
 def tree(folder):
     return {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in folder.rglob("*") if p.is_file()}
+
+
+def assert_public_text(directory, *, present=(), absent=()):
+    public_files={}
+    for f in directory.rglob("*"):
+        if f.is_file() and f.suffix in (".html",".xml",".js",".mjs",".json"):
+            raw=f.read_text(encoding="utf-8")
+            content=re.sub(r"\\u([0-9a-fA-F]{4})",lambda m:chr(int(m.group(1),16)),raw)
+            public_files[f.relative_to(directory).as_posix()]=unescape(content)
+    assert public_files
+    for witness in present:
+        assert any(witness in rendered for rendered in public_files.values()), f"公开候选找不到正例：{witness}"
+    for witness in absent:
+        leaks=[path for path, rendered in public_files.items() if witness in rendered]
+        assert not leaks, f"撤下或替换的旧作者文本仍在公开产物：{witness} {leaks}"
 
 
 def assert_legacy_html(before, after):
@@ -225,6 +241,17 @@ def main():
         assert summary["changelogs"]==18
         assert not (edited/"works/private-only").exists()
         browser_check(edited,changed=True)
+        artist_polytour=next(p for p in real if p["slug"]=="polytour")
+        original_polytour=artist_polytour["changelog"][0]
+        artist_hearts=next(p for p in real if p["slug"]=="hearts")
+        old_hearts=[artist_hearts["summary"],artist_hearts["specs"][0],*(
+            witness for log in artist_hearts["changelog"] for witness in (log["title"],log["description"])
+        )]
+        assert_public_text(native, present=(*old_hearts,original_polytour["title"],original_polytour["description"]))
+        assert_public_text(
+            edited, present=(*old_hearts,"编辑后的原日志摘要"),
+            absent=(original_polytour["title"],original_polytour["description"]),
+        )
         old_tree=tree(edited)
         malformed=area/"invalid-blog.json"
         malformed.write_text('{"format":"invalid"}',encoding="utf-8")
@@ -245,13 +272,17 @@ def main():
         assert "/works/hearts/" not in (after/"sitemap.xml").read_text(encoding="utf-8")
         assert not any(p["slug"]=="hearts" for p in works.read_snapshot(isolated)["projects"])
         browser_check(after,changed=True,withdrawn=True)
+        assert_public_text(
+            after,present=("新的顶部更新日志",),
+            absent=(*old_hearts,original_polytour["title"],original_polytour["description"],"已有日志安全编辑","编辑后的原日志摘要","安全加粗"),
+        )
         fail(lambda:works.migrate(isolated,area/"cannot-resurrect"),"不覆盖")
         seed(isolated,"invalid")
         fail(lambda:works.build_candidate(isolated,area/"invalid-link",node=NODE),"HTTPS")
         assert tree(edited)==old_tree
         with closing(sqlite3.connect(db)) as c:
             assert c.execute("SELECT count(*) FROM published").fetchone()[0]==0
-        print(f"无快照原样 {count} 个 HTML/站点地图；6 作品/17 原日志完整迁移；真实浏览器验证作品列表、跨页稳定定位、画廊原图、下架与失败保留旧候选。")
+        print(f"无快照原样 {count} 个 HTML/站点地图；6 作品/17 原日志完整迁移；真实浏览器验证作品列表、跨页稳定定位、画廊原图、下架与失败保留旧候选；公开 HTML/JS/JSON/XML 不残留已撤下或替换的原作者独有文本。")
 
 
 if __name__=="__main__":
