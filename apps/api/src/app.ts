@@ -279,6 +279,10 @@ export async function makeApp({
       router.get("/session", async (request) =>
         ok({ csrf: auth(request).csrf }),
       );
+      router.get("/overview", async (request) => {
+        auth(request);
+        return ok(store.overview());
+      });
       router.post("/logout", async (request, reply) => {
         store.removeSession(authorizeWrite(request).digest);
         reply.clearCookie(cookieName, {

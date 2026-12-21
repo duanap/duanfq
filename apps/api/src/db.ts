@@ -6,6 +6,7 @@ import {
 import { publicationSchedule, scheduleMigration } from "./schedule.ts";
 import { createMediaIndex, mediaMigration } from "./media.ts";
 import { DatabaseSync } from "node:sqlite";
+import { adminOverview } from "./admin-overview.ts";
 import { isAbsolute } from "node:path";
 import { interactionMigration, openInteractions } from "./interactions.ts";
 
@@ -148,6 +149,7 @@ export function openStore(path: string) {
     siteSettings: siteSettingsStore(db, transaction),
     interactions: openInteractions(db, transaction),
     media: createMediaIndex(db, transaction),
+    overview: adminOverview(db),
     close: () => db.close(),
     admin: (username: string) =>
       db

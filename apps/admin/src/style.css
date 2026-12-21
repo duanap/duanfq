@@ -157,6 +157,15 @@ form fieldset {
   border-radius: 0.6rem;
   border: 1px solid #dbe8e0;
 }
+.overview-table {
+  border-collapse: collapse;
+  text-align: start;
+}
+.overview-table :is(th, td) {
+  text-align: start;
+  padding: 0.25rem 0.75rem;
+  border-bottom: 1px solid #dbe8e0;
+}
 .moderation h3 {
   margin-bottom: 0.1rem;
 }

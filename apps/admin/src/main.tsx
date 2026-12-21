@@ -3,6 +3,7 @@ import SiteEditor from "./site-editor";
 import PublishTime from "./publish-time";
 import MediaLibrary from "./media-library";
 import Moderation from "./moderation";
+import Overview from "./overview";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -86,6 +87,7 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
 function App() {
   const [csrf, setCsrf] = useState<string | null | undefined>(undefined);
   const [tab, setTab] = useState<Kind>("post");
+  const [overview, setOverview] = useState(false);
   const [moderation, setModeration] = useState(false);
   const [media, setMedia] = useState(false);
   const [siteSettings, setSiteSettings] = useState(false);
@@ -139,7 +141,7 @@ function App() {
     };
   }, []);
   useEffect(() => {
-    if (!csrf || moderation || media || siteSettings) return;
+    if (!csrf || overview || moderation || media || siteSettings) return;
     let active = true;
     request<List<Article>>(listQuery)
       .then((result) => {
@@ -154,7 +156,7 @@ function App() {
     return () => {
       active = false;
     };
-  }, [listQuery, csrf, moderation, media, siteSettings]);
+  }, [listQuery, csrf, overview, moderation, media, siteSettings]);
 
   function reset(state?: Article) {
     setEntry(state ?? null);
@@ -336,21 +338,46 @@ function App() {
         </button>
       </header>
       <nav aria-label="内容类型">
+        <button
+          disabled={busy}
+          aria-pressed={overview}
+          onClick={() => {
+            if (!overview && permitChange()) {
+              reset();
+              setOverview(true);
+              setModeration(false);
+              setSiteSettings(false);
+              setMedia(false);
+              status("");
+            }
+          }}
+        >
+          工作台
+        </button>
         {kinds.map(([kind, name]) => (
           <button
             key={kind}
             disabled={busy}
             aria-pressed={
-              !moderation && !media && !siteSettings && tab === kind
+              !overview &&
+              !moderation &&
+              !media &&
+              !siteSettings &&
+              tab === kind
             }
             onClick={() => {
               if (
-                (moderation || media || siteSettings || tab !== kind) &&
+                (overview ||
+                  moderation ||
+                  media ||
+                  siteSettings ||
+                  tab !== kind) &&
                 permitChange()
               ) {
                 setModeration(false);
                 setSiteSettings(false);
                 setMedia(false);
+                setOverview(false);
                 setTab(kind);
                 setData([]);
                 setMore(false);
@@ -369,6 +396,7 @@ function App() {
           onClick={() => {
             if (!moderation && permitChange()) {
               reset();
+              setOverview(false);
               setModeration(true);
               setSiteSettings(false);
               setMedia(false);
@@ -385,6 +413,7 @@ function App() {
             if (!media && permitChange()) {
               reset();
               setModeration(false);
+              setOverview(false);
               setMedia(true);
               setSiteSettings(false);
               status("");
@@ -401,6 +430,7 @@ function App() {
               reset();
               setMedia(false);
               setModeration(false);
+              setOverview(false);
               setSiteSettings(true);
               status("");
             }
@@ -410,7 +440,9 @@ function App() {
         </button>
       </nav>
       {message}
-      {siteSettings ? (
+      {overview ? (
+        <Overview request={request} onUnauthorized={setCsrf} />
+      ) : siteSettings ? (
         <SiteEditor
           csrf={csrf}
           request={request}
