@@ -1,6 +1,7 @@
 """Build an isolated synthetic-only Astro Preview; never deploy."""
 from argparse import ArgumentParser
 from datetime import datetime, timezone
+from functools import partial
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -13,7 +14,7 @@ from zipfile import ZipFile
 
 from lifecycle_publish import ROOT, SNAPSHOTS, PublishError, encode
 from receipt_media import collect_media_references
-from record_local_release import record
+from record_local_release import ops, record
 
 PREVIEW_ORIGIN = "https://duanfq-web-staging.example.test"
 POST = "staging-synthetic-post"
@@ -27,6 +28,82 @@ REPLACE_CONTENT = {
     "linkGroups.json": [],
 }
 ART = ("article", "desk", "pet-wide", "pet-narrow", "pair", "flowers", "leaves")
+
+STAGE_FIXTURE = {
+    7600011: ("post", "portal-stage-blog-first", "Synthetic staging blog", "Synthetic blog body v1."),
+    7600012: ("moment", "portal-stage-moment-first", "Synthetic staging moment", "Synthetic moment body v1."),
+}
+PUBLISH_WINDOW = (
+    int(datetime(2026, 12, 21, tzinfo=timezone.utc).timestamp()) * 1000,
+    int(datetime(2028, 1, 1, tzinfo=timezone.utc).timestamp()) * 1000,
+)
+PROJECTION_KEYS = {"id", "kind", "slug", "title", "markdown", "revision", "published_at"}
+
+
+def validated_projection(raw):
+    def refuse():
+        raise PublishError("隔离投影不是精确批准的两条合成公开记录")
+
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            refuse()
+        return result
+
+    def decimal(value):
+        if type(value) is int and 0 <= value <= 9_007_199_254_740_991:
+            return value
+        if isinstance(value, str) and re.fullmatch(r"(?:0|[1-9][0-9]{0,15})", value):
+            number = int(value)
+            if number <= 9_007_199_254_740_991:
+                return number
+        refuse()
+
+    path = ops.existing(raw, directory=False)
+    with path.open("rb") as source:
+        data = source.read(8193)
+    if len(data) > 8192:
+        refuse()
+    try:
+        rows = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
+    except (ValueError, RecursionError):
+        refuse()
+    if not isinstance(rows, list) or len(rows) != 2:
+        refuse()
+    dates = {}
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != PROJECTION_KEYS:
+            refuse()
+        key = decimal(row["id"])
+        stamp = decimal(row["published_at"])
+        if (
+            key in dates or key not in STAGE_FIXTURE or decimal(row["revision"]) != 1
+            or tuple(row[name] for name in ("kind", "slug", "title", "markdown")) != STAGE_FIXTURE[key]
+            or not PUBLISH_WINDOW[0] <= stamp < PUBLISH_WINDOW[1]
+        ):
+            refuse()
+        dates[key] = datetime.fromtimestamp(stamp // 1000, tz=timezone.utc).date().isoformat()
+    return dates
+
+
+def staging_inputs(released):
+    baseline = snapshots()
+    if released is None:
+        return baseline
+    baseline["site"]["settings"]["maintenanceNotice"] = "隔离 PostgreSQL 已发布合成投影，非正式站"
+    post = baseline["blog"]["posts"][0]
+    moment = baseline["moments"]["moments"][0]
+    for key, entry in [(7600011, post), (7600012, moment)]:
+        _kind, slug, title, body = STAGE_FIXTURE[key]
+        entry.update(id=slug, title=title, date=released[key])
+        if key == 7600011:
+            entry.update(description="隔离 PostgreSQL 已发布合成博客", markdown="## 合成发布验证\n\n" + body)
+            baseline["blog"]["managed"] = [slug]
+        else:
+            entry.update(text=body)
+            baseline["moments"]["managed"] = [slug]
+    return baseline
+
 
 
 def snapshots():
@@ -131,13 +208,15 @@ const image = () => sharp({create:{width:160,height:96,channels:3,background:'#6
                     str(path), json.dumps(ART)], env=env, cwd=ROOT, check=True)
 
 
-def validate_output(site, synthetic_public):
+def validate_output(site, synthetic_public, content):
+    post = content['blog']['posts'][0]
+    moment = content['moments']['moments'][0]
     # Exact rendered route allowlist: historic articles/works and admin must never ship.
     known = {
         "index.html", "404.html", "about/index.html", "works/index.html",
         "activity/blog/index.html", "activity/blog/archive/index.html", "activity/moments/index.html",
         "links/index.html",
-        f"blog/{POST}/index.html", f"activity/moments/{MOMENT}/index.html",
+        f"blog/{post['id']}/index.html", f"activity/moments/{moment['id']}/index.html",
     }
     static = {str(p.relative_to(synthetic_public).as_posix())
               for p in synthetic_public.rglob("*") if p.is_file()}
@@ -157,8 +236,8 @@ def validate_output(site, synthetic_public):
             text = path.read_bytes()
             if re.search(rb"(?:duanap\.cn|github\.com/duanap|182827046|2023002747|53050202000823)", text, re.I):
                 raise PublishError("预览输出含正式站标识：" + rel)
-    for slug, marker in [(POST, b"STAGING-SYNTHETIC-BLOG-BODY-92"),
-                         (MOMENT, b"STAGING-SYNTHETIC-MOMENT-BODY-47")]:
+    for slug, marker in [(post["id"], post["markdown"].split("\n\n")[1].encode("utf-8")),
+                         (moment["id"], moment["text"].encode("utf-8"))]:
         paths = [site / rel for rel in found if rel.endswith(f"/{slug}/index.html")]
         if len(paths) != 1 or marker not in paths[0].read_bytes():
             raise PublishError("合成详情未实际生成")
@@ -166,7 +245,7 @@ def validate_output(site, synthetic_public):
 
 
 def build(_database, out, *, node, mode, release_id, source_commit, live,
-          include_media, imgbed_origin):
+          include_media, imgbed_origin, released=None):
     if mode != "preview" or live or imgbed_origin or not include_media:
         raise PublishError("本工具仅允许合成静态预览")
     env = {k: v for k, v in os.environ.items() if k.upper() in CLEAN_ENV}
@@ -179,7 +258,8 @@ def build(_database, out, *, node, mode, release_id, source_commit, live,
         shadow_source(tree, source_commit)
         generated_media(tree / "public", node, env)
         hashes = {}
-        for name, data in snapshots().items():
+        content = staging_inputs(released)
+        for name, data in content.items():
             raw = encode(data)
             (inputs / (name + ".json")).write_bytes(raw)
             hashes[name] = sha256(raw).hexdigest()
@@ -197,7 +277,7 @@ def build(_database, out, *, node, mode, release_id, source_commit, live,
         bin_path = json.loads((astro / "package.json").read_text(encoding="utf-8"))["bin"]["astro"]
         subprocess.run([node, str(astro / bin_path), "build", "--outDir", str(out)],
                        cwd=tree, env=env, check=True, timeout=90)
-        validate_output(out, tree / "public")
+        validate_output(out, tree / "public", content)
     return {"status": "isolated-candidate", "manifest": manifest, "mediaReferences": media}
 
 
@@ -205,16 +285,22 @@ def main():
     cli = ArgumentParser(description=__doc__)
     cli.add_argument("--node", required=True, type=Path)
     cli.add_argument("--release-id", required=True)
+    cli.add_argument("--published-projection", type=Path)
     args = cli.parse_args()
     if not args.node.is_absolute() or not args.node.is_file():
         cli.error("需要显式的本机 Node 22 绝对路径")
     parent = ROOT / "test-results"
     parent.mkdir(exist_ok=True)
+    source_label = "postgres-published-synthetic" if args.published_projection else "baseline-synthetic"
+    if not args.release_id.startswith(source_label + "-"):
+        cli.error("release-id 须以 " + source_label + "- 开头")
+    released = validated_projection(args.published_projection) if args.published_projection else None
     item = parent / args.release_id
     receipt = record(None, item, mode="preview", release_id=args.release_id,
-                     node=str(args.node), builder=build)
+                     node=str(args.node), builder=partial(build, released=released))
     print(json.dumps({"fileCount": len(receipt["files"]), "deploymentId": None,
-                      "site": str(item / "site"), "previewOnly": True}, ensure_ascii=False))
+                      "site": str(item / "site"), "previewOnly": True,
+                      "inputKind": source_label}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
