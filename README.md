@@ -1,9 +1,46 @@
-# duanfq 个人门户 V1.4
+<div align="center">
 
-在解压目录运行 python -m http.server 8000 后打开 http://localhost:8000/ 。无需构建和后台，静态部署时保留目录结构。
+<img src="assets/art/light/leaf.svg" width="76" alt="">
 
-页面入口为 #/works、#/works/polytour、#/activity/moments、#/activity/blog、#/blog/home-design、#/links、#/about。作品更新可用 #/works/polytour?release=1 定位。
+# duanfq 个人门户
 
-首页和玻璃动效见 app.js、glass.css、mint.css 和 optics.css。页面交互、内容及新增样式在 pages.js 和 pages.css。插画在 art 目录。替换作品时请同步检查项目数组、路径、图册和日志索引。
+用一片草地、一只小狗和薄荷色的玻璃卡片，收录游戏、工具、博客与日常。
 
-文章、动态、互动数字、纪念日、作品日志及站点分类均供演示。上线前请核实内容及外链。评论、点赞、字号和主题存于本地浏览器的 mint. 前缀键中，友链名片仅供复制。没有提交服务。
+[![CI](https://github.com/duanap/duanfq/actions/workflows/ci.yml/badge.svg)](https://github.com/duanap/duanfq/actions/workflows/ci.yml)
+
+[当前版本](VERSION) · [更新日志](CHANGELOG.md) · [开发与验证](docs/development.md) · [反馈问题](https://github.com/duanap/duanfq/issues/new)
+
+</div>
+
+![草地上的小狗](assets/art/light/pet-wide.webp)
+
+## 本地运行
+
+在仓库根目录执行以下命令，打开 [本地首页](http://127.0.0.1:8000/)。
+
+```sh
+python -m http.server 8000 --bind 127.0.0.1
+```
+
+页面直接加载静态文件，无需安装前端依赖。静态托管只需复制 `index.html`、`src/` 和 `assets/`，保留相对路径。请勿将包含 Git 历史的工作目录直接公开。
+
+## 页面与交互
+
+| 入口 | 试用路径 | 功能 |
+| --- | --- | --- |
+| 首页 | `#/` | 横幅、作品、更新日志、标签、纪念日与音乐 |
+| 作品 | `#/works`、`#/works/polytour?release=1` | 分类筛选、项目画廊与日志定位 |
+| 动态 | `#/activity/moments`、`#/activity/blog` | 朋友圈和博客独立浏览，支持日期与标签筛选 |
+| 阅读 | `#/blog/home-design` | 章节目录、字号、上一篇与下一篇 |
+| 好站 | `#/links` | 分类导航、站点链接与友链名片 |
+| 关于 | `#/about` | 自我介绍与作品入口 |
+
+桌面使用左侧导航，手机使用底部导航。搜索可用 Ctrl / ⌘ + K 打开。主题默认跟随系统，手动切换后在当前浏览器保存。
+
+## 数据与维护
+
+文章、动态、纪念日、更新记录和互动数字为演示数据。评论、点赞、阅读字号和主题保存在浏览器本地，清理站点数据会将其重置。友链名片只能在本地生成和复制。当前没有后台或跨设备同步。
+
+- [首页与播放器](src/js/app.js) · [路由与页面数据](src/js/pages.js)
+- [静态检查](scripts/check.py) · [视觉回归](tests/visual.py) · [自动检查配置](.github/workflows/ci.yml)
+- [V1.4 原始提交](https://github.com/duanap/duanfq/commit/413c5ebc5191a35ca98c98aeb507fff4550d4b5a)

@@ -16,7 +16,7 @@ all('[data-icon]').forEach(b=>b.innerHTML=icon(b.dataset.icon))
 const memory=new Map(),get=k=>{if(memory.has(k))return memory.get(k);try{return localStorage.getItem('mint.'+k)}catch{}},save=(k,v)=>{memory.set(k,String(v));try{localStorage.setItem('mint.'+k,v)}catch{}}
 let dark=get('mode')?get('mode')==='dark':matchMedia('(prefers-color-scheme: dark)').matches,slide=0
 const mobile=matchMedia('(max-width:1023px),(max-height:500px)')
-function art(n){if(n.startsWith("scene")||["board","cards","ocean"].includes(n))return "art/"+n+".webp";return 'art/'+(dark?'dark':'light')+'/'+n+(n==='leaf'?'.svg':'.webp')}
+function art(n){if(n.startsWith("scene")||["board","cards","ocean"].includes(n))return "assets/art/"+n+".webp";return 'assets/art/'+(dark?'dark':'light')+'/'+n+(n==='leaf'?'.svg':'.webp')}
 function refresh(){
  document.documentElement.classList.toggle('dark',dark)
  $('#theme').innerHTML=icon(dark?'moon':'sun')
@@ -68,7 +68,7 @@ const dlg=$('dialog'),page=$('#page')
 function active(n){all('nav button').forEach(b=>{if(b.dataset.go===n)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')})}
 const songs=['草地微风','窗边小调','月下萤火'],audio=new Audio(),seek=$('.player input'),buttons=all('.controls button')
 let song=0
-function select(k,start=true){song=(k+3)%3;audio.src='song'+song+'.mp3';$('#track b').textContent=songs[song];seek.value=0;seek.style.setProperty('--value','0%');if(start)startSong()}
+function select(k,start=true){song=(k+3)%3;audio.src='assets/audio/song'+song+'.mp3';$('#track b').textContent=songs[song];seek.value=0;seek.style.setProperty('--value','0%');if(start)startSong()}
 function startSong(){audio.play().catch(e=>{if(e.name!=='AbortError')$('#track b').textContent='请重试播放'})}
 function state(){const action=audio.paused?'play':'pause';$('#play').innerHTML=icon(action);$('#play').ariaLabel=audio.paused?'播放':'暂停'}
 audio.onplay=audio.onpause=state
@@ -86,7 +86,7 @@ for(const block of ['projects','updates']){
  const rows=all('#'+block+' .row img')
  ;['board','cards'].forEach((key,i)=>{
   rows[i].removeAttribute('data-art')
-  rows[i].src='art/'+key+'.webp'
+  rows[i].src='assets/art/'+key+'.webp'
  })
 }
 

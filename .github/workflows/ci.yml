@@ -1,0 +1,44 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: 静态检查与 V1.4 视觉回归
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 检查版本、更新日志、脚本与资源
+        run: python scripts/check.py
+      - name: 准备中文字体和浏览器测试环境
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk
+          python -m pip install -r tests/requirements.txt
+          python -m playwright install --with-deps chromium
+      - name: 对比八页双端深浅主题
+        run: python tests/visual.py
+      - name: 保存失败画面
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-diffs
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 5
