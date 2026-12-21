@@ -1,0 +1,33 @@
+name: 自托管离线工程复验
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: portal-offline-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  local-checks:
+    if: github.ref == 'refs/heads/dev/portal-v2-edgeone-staging'
+    runs-on: [self-hosted, Linux, portal-linux-isolated]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 核对运行时
+        run: |
+          node -e "if (process.versions.node !== '22.23.4') process.exit(1)"
+          python --version
+          corepack --version
+      - name: 只从现有本机缓存安装锁定依赖
+        run: |
+          export COREPACK_ENABLE_NETWORK=0
+          corepack pnpm install --offline --frozen-lockfile
+      - name: 基础工程和前后台检查
+        run: |
+          export COREPACK_ENABLE_NETWORK=0
+          corepack pnpm check:offline
