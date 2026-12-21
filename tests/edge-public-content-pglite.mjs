@@ -1,7 +1,12 @@
-// 只用 127.0.0.1 假 HTTPS Data API 合同桥 + 实际 PGlite 引擎；不是托管数据库验收。
+// 只用 127.0.0.1 模拟 Data API HTTP 协议的合同桥 + 实际 PGlite 引擎；不是托管数据库验收。
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openStore } from "../apps/api/src/db.ts";
+import { exportSqliteV5 } from "../scripts/pg-migration/snapshot.mjs";
+import { importRehearsal } from "../scripts/pg-migration/rehearsal.mjs";
 import { pathToFileURL } from "node:url";
 import { makeEdgePublicContent } from "../apps/api/src/edge-public-content.ts";
 import {
@@ -9,9 +14,9 @@ import {
   publicContentRpc,
 } from "../apps/api/src/makers-public-content.ts";
 
-const [sdkEntry, pgEntry, migrationDdl] = process.argv.slice(2);
-if (!sdkEntry || !pgEntry || !migrationDdl)
-  throw new Error("需要已校验 SDK、PGlite 入口和演练 DDL 文件路径。");
+const [sdkEntry, pgEntry] = process.argv.slice(2);
+if (!sdkEntry || !pgEntry)
+  throw new Error("需要已校验 SDK 与 PGlite 的本地入口。");
 const { createClient } = await import(pathToFileURL(sdkEntry).href);
 const { PGlite } = await import(pathToFileURL(pgEntry).href);
 const db = new PGlite();
@@ -42,10 +47,54 @@ const server = createServer(async (req, res) => {
   }
 });
 try {
-  await db.exec(
-    "CREATE SCHEMA portal_migration_v1; SET search_path TO portal_migration_v1, pg_catalog;",
-  );
-  await db.exec(await readFile(migrationDdl, "utf8"));
+  const storage = await mkdtemp(join(tmpdir(), "portal-sdk-pg-"));
+  const sqliteFile = join(storage, "only-synthetic.sqlite");
+  const original = openStore(sqliteFile);
+  try {
+    const owner = original.createFirstAdmin(
+      "test-owner",
+      "SYNTHETIC_NEVER_COPY",
+    );
+    const input = (slug, title, markdown) => ({
+      kind: "post",
+      slug,
+      title,
+      markdown,
+    });
+    const alpha = original.createDraft(
+      input("alpha", "甲", "已发布初稿"),
+      owner,
+      99,
+    );
+    original.publish(alpha.id, alpha.revision, owner, 100);
+    original.updateDraft(
+      alpha.id,
+      alpha.revision,
+      input("alpha", "甲", "DRAFT_PRIVATE_ALPHA"),
+      owner,
+      101,
+    );
+    const beta = original.createDraft(
+      input("beta", "乙", "只读公开稿"),
+      owner,
+      99,
+    );
+    original.publish(beta.id, beta.revision, owner, 100);
+    const removed = original.createDraft(
+      input("withdrawn", "撤下", "WITHDRAWN_PRIVATE"),
+      owner,
+      99,
+    );
+    original.publish(removed.id, removed.revision, owner, 100);
+    original.deleteDraft(removed.id, removed.revision, owner, 102);
+    const snapshot = exportSqliteV5(sqliteFile);
+    assert.doesNotMatch(JSON.stringify(snapshot), /SYNTHETIC_NEVER_COPY/);
+    assert.equal((await importRehearsal(db, snapshot)).status, "imported");
+    assert.equal(exportSqliteV5(sqliteFile).sha256, snapshot.sha256);
+  } finally {
+    original.close();
+    await rm(storage, { recursive: true, force: true });
+  }
   await db.exec(
     await readFile(
       new URL(
@@ -55,17 +104,6 @@ try {
       "utf8",
     ),
   );
-  await db.exec(`
-    INSERT INTO portal_migration_v1.documents
-      (id,kind,slug,title,markdown,revision,updated_at) VALUES
-      (1,'post','alpha','甲','DRAFT_PRIVATE_ALPHA',2,100),
-      (2,'post','beta','乙','DRAFT_PRIVATE_BETA',1,100),
-      (3,'post','withdrawn','撤下','WITHDRAWN_PRIVATE',1,100);
-    INSERT INTO portal_migration_v1.published
-      (document_id,kind,slug,title,markdown,revision,published_at) VALUES
-      (1,'post','alpha','甲','已发布初稿',1,100),
-      (2,'post','beta','乙','只读公开稿',1,100);
-  `);
   assert.equal(
     (
       await db.query(
@@ -126,7 +164,7 @@ try {
   assert.equal((await edge(new Request(url + "/post/alpha"))).status, 404);
   assert.equal(bridgeCalls, 4);
   console.log(
-    "真实 Makers SDK → 本机回环合同桥 → 实际 PostgreSQL WASM：同时间稳定分页、历史已发布正文、撤稿 404、非授权角色拒绝，通过。",
+    "真实 SQLite → 版本化迁移 → PostgreSQL WASM → 真 Makers SDK 本机回环合同：同时间稳定分页、历史已发布正文、撤稿 404、非授权角色拒绝，通过。",
   );
 } finally {
   if (server.listening) await new Promise((resolve) => server.close(resolve));
