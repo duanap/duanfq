@@ -13,14 +13,15 @@ import record_local_release as release
 SOURCE = "a" * 40
 
 
-def synthetic_builder(_db, site, *, node, live, mode, release_id, source_commit):
+def synthetic_builder(_db, site, *, node, live, mode, release_id, source_commit, include_media, imgbed_origin):
     for name in release.NEEDED:
         file = site / name
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(name + " " + release_id, encoding="utf-8")
     hashes = {key: sha256(key.encode()).hexdigest() for key in release.SNAPSHOTS}
     identity = "".join(f"{key}:{value}\n" for key, value in hashes.items())
-    return {"status": "isolated-candidate", "manifest": {
+    assert include_media is True
+    return {"status": "isolated-candidate", "mediaReferences": {"format": 1, "local": [], "permanent": []}, "manifest": {
         "format": 1, "mode": mode, "sourceCommit": source_commit,
         "schemaVersion": 5, "contentRevision": sha256(identity.encode("ascii")).hexdigest(),
         "releaseId": release_id, "snapshots": hashes, "builtAt": "2026-12-21T09:00:00.000Z",
@@ -48,6 +49,7 @@ class CandidateRecordTests(unittest.TestCase):
         self.assertEqual(b["previousLocal"], release.prior_identity(a["candidate"]))
         self.assertIsNone(b["deploymentId"])
         self.assertEqual(b["validation"], "static-build-only")
+        self.assertEqual(b["mediaReferences"], {"format": 1, "local": [], "permanent": []})
         self.assertEqual(release.verify(self.root/"new"), b)
         self.assertFalse((self.root/"new"/"site"/release.RECEIPT).exists())
         with self.assertRaises((release.PublishError, release.ops.OpsError)):
@@ -77,6 +79,15 @@ class CandidateRecordTests(unittest.TestCase):
             self.save("polluted", self.root/"old", builder=polluted)
         self.assertFalse((self.root/"polluted").exists())
         self.assertEqual(release.verify(self.root/"old"), previous)
+
+    def test_receipt_media_has_to_belong_to_the_same_output(self):
+        def missing_media(*args, **kwargs):
+            built = synthetic_builder(*args, **kwargs)
+            built["mediaReferences"]["local"] = ["/not-produced.webp"]
+            return built
+        with self.assertRaisesRegex(release.PublishError, "本地素材没有进入"):
+            self.save("lost-media", builder=missing_media)
+        self.assertFalse((self.root/"lost-media").exists())
 
     def test_another_mode_cannot_be_set_as_previous(self):
         self.save("old", mode="production")

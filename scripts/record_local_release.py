@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 from hashlib import sha256
+from urllib.parse import urlsplit
 import json
 from pathlib import Path
 import re
@@ -23,6 +24,7 @@ from lifecycle_publish import (
 sys.path.insert(0, str(ROOT / "deploy"))
 import portal_ops as ops
 from portal_release_archive import _static_allowed
+from receipt_media import ORIGIN, IMAGE_PATH
 
 RECEIPT = "candidate-receipt.json"
 NEEDED = {"index.html", "404.html", "works/index.html", "activity/moments/index.html",
@@ -84,6 +86,30 @@ def public_files(site):
     return rows
 
 
+def check_media(data, files):
+    if (
+        not isinstance(data, dict) or set(data) != {"format", "local", "permanent"}
+        or data["format"] != 1
+        or any(not isinstance(data[name], list)
+               or not all(isinstance(path, str) for path in data[name])
+               or data[name] != sorted(set(data[name]))
+               for name in ("local", "permanent"))
+    ):
+        raise PublishError("媒体回执结构或顺序无效")
+    if any(not path.startswith("/") or path[1:] not in files for path in data["local"]):
+        raise PublishError("公开快照引用的本地素材没有进入候选")
+    origins = set()
+    for address in data["permanent"]:
+        url = urlsplit(address)
+        origin = url.scheme + "://" + url.netloc
+        if not ORIGIN.fullmatch(origin) or not IMAGE_PATH.fullmatch(url.path) or address != origin + url.path:
+            raise PublishError("媒体回执出现无效永久主图")
+        origins.add(origin)
+    if len(origins) > 1:
+        raise PublishError("媒体回执混用未统一授权的图床")
+    return data
+
+
 def prior_identity(manifest):
     return {name: manifest[name] for name in ("releaseId", "sourceCommit", "contentRevision")}
 
@@ -96,14 +122,16 @@ def verify(directory):
     if file.stat().st_size > 16 * 1024 * 1024:
         raise PublishError("候选收据体积不合法")
     report = json.loads(file.read_text(encoding="utf-8"))
+    keys = {"candidate", "scope", "validation", "deploymentId", "previousLocal", "files", "format"}
+    if isinstance(report, dict) and report.get("format") == 2:
+        keys.add("mediaReferences")
     if (
         not isinstance(report, dict)
-        or set(report) != {"candidate", "scope", "validation", "deploymentId",
-                           "previousLocal", "files", "format"}
+        or set(report) != keys
         or report["scope"] != "local-candidate"
         or report["validation"] != "static-build-only"
         or report["deploymentId"] is not None
-        or report["format"] != 1
+        or report["format"] not in {1, 2}
     ):
         raise PublishError("候选收据不符合本机静态构建范围")
     current = public_manifest(report["candidate"])
@@ -120,10 +148,12 @@ def verify(directory):
         raise PublishError("前一成功候选的标识不合法")
     if public_files(item / "site") != report["files"]:
         raise PublishError("静态产物与本机收据的长度或 SHA-256 不一致")
+    if report["format"] == 2:
+        check_media(report["mediaReferences"], report["files"])
     return report
 
 
-def record(database, directory, *, mode, release_id, previous=None, node="node", live=False, builder=build_candidate):
+def record(database, directory, *, mode, release_id, previous=None, node="node", live=False, imgbed_origin=None, builder=build_candidate):
     head = clean_head()
     dest = target(directory)
     allowed_id(release_id)
@@ -140,16 +170,18 @@ def record(database, directory, *, mode, release_id, previous=None, node="node",
         before = prior_identity(old)
     with ops.output_lock(dest), ops.staged(dest) as draft:
         outputs = draft / "site"
-        raw = builder(database, outputs, node=node, live=live, mode=mode, release_id=release_id, source_commit=head)
+        raw = builder(database, outputs, node=node, live=live, mode=mode, release_id=release_id, source_commit=head, include_media=True, imgbed_origin=imgbed_origin)
         if not isinstance(raw, dict) or raw.get("status") != "isolated-candidate":
             raise PublishError("构建没有返回合法的本机候选")
         current = public_manifest(raw.get("manifest"))
         if current["releaseId"] != release_id or current["mode"] != mode or current["sourceCommit"] != head:
             raise PublishError("候选结果与已选模式或清洁源码不匹配")
+        files = public_files(outputs)
+        media = check_media(raw.get("mediaReferences"), files)
         report = {
-            "format": 1, "candidate": current, "scope": "local-candidate",
+            "format": 2, "candidate": current, "scope": "local-candidate",
             "validation": "static-build-only", "deploymentId": None,
-            "previousLocal": before, "files": public_files(outputs),
+            "previousLocal": before, "files": files, "mediaReferences": media,
         }
         if clean_head() != head:
             raise PublishError("源码在构建期间变化，不记录新候选")
@@ -167,6 +199,7 @@ def main(argv=None):
     emit.add_argument("--release-id", required=True)
     emit.add_argument("--previous")
     emit.add_argument("--node", default="node")
+    emit.add_argument("--imgbed-origin", help="only an explicitly approved HTTPS origin")
     emit.add_argument("--live-interactions", action="store_true")
     check = action.add_parser("verify")
     check.add_argument("--candidate", required=True)
@@ -174,7 +207,8 @@ def main(argv=None):
     try:
         report = (verify(args.candidate) if args.action == "verify" else
                   record(args.database, args.out, mode=args.mode, release_id=args.release_id,
-                         previous=args.previous, node=args.node, live=args.live_interactions))
+                         previous=args.previous, node=args.node, live=args.live_interactions,
+                         imgbed_origin=args.imgbed_origin))
         print(json.dumps({k: v for k, v in report.items() if k != "files"}, ensure_ascii=False))
         return 0
     except (OSError, ValueError, subprocess.SubprocessError, ops.OpsError, PublishError) as error:

@@ -175,7 +175,7 @@ def stage_inputs(frozen,directory,*,node,env,mode=None,allow_legacy_site=False,s
     return fingerprint,manifest
 
 
-def build_candidate(database,path,*,node="node",live=False,allow_legacy_site=False,mode=None,source_commit=None,release_id=None):
+def build_candidate(database,path,*,node="node",live=False,allow_legacy_site=False,mode=None,source_commit=None,release_id=None,include_media=False,imgbed_origin=None):
     out=target(path)
     lock=out.parent/("."+out.name+".lifecycle-lock")
     lock.mkdir()
@@ -194,6 +194,12 @@ def build_candidate(database,path,*,node="node",live=False,allow_legacy_site=Fal
                 frozen,root/"inputs",node=node,env=env,mode=mode,allow_legacy_site=allow_legacy_site,
                 source_commit=source_commit,release_id=release_id,
             )
+            media=None
+            if include_media:
+                if manifest is None:
+                    raise PublishError("媒体回执只能来自同一份严格公开快照")
+                from receipt_media import collect_media_references
+                media=collect_media_references(root/"inputs",imgbed_origin=imgbed_origin)
             astro_package=ROOT/"node_modules/astro"
             info=astro_package/"package.json"
             if not info.is_file():
@@ -223,6 +229,8 @@ def build_candidate(database,path,*,node="node",live=False,allow_legacy_site=Fal
     result={"status":"isolated-candidate","sha256":fingerprint,"liveInteractions":live}
     if manifest is not None:
         result["manifest"]=manifest
+    if media is not None:
+        result["mediaReferences"]=media
     return result
 
 
