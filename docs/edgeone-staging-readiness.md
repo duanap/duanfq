@@ -1,6 +1,13 @@
-# 门户 Makers 免费隔离环境只读检查
+# 门户 Makers 免费隔离环境验收
 
-## 本轮观测
+## 已落地的免费隔离资源与最小探针
+
+- 已用腾讯云官方 Makers SDK 和既有授权读取目标空间，不依赖 Chrome 或 CLI 登录回调。项目额度现为 3/40，数据库实际 1/2（免费版每库 100 MB）。
+- `独立测试资源` 与 `独立测试资源` 是独立直传测试项目。数据库逻辑名是 `独立测试资源`，控制台展示名 `duanfq-staging`，广州，READY。只绑定后台，前缀 `DUANFQ_PG`；前台零绑定。托管 SQL 内部库名不等于控制台逻辑名，使用目标空间、平台资源 ID、逻辑名、状态和服务端实际项目绑定交叉核对，不读取、改变现有库。
+- `scripts/pg-migration/makers-stage-probe-v1.sql` 仅定义一个合成只读 RPC。云库已用官方托管 SQL 验证实际 `SELECT`、探针标记、服务端角色可用且匿名/普通登录角色无执行权限；未导入真实内容，也未应用业务迁移。
+- `staging/makers-admin-probe/` 是无管理界面、无真实内容、无业务写入的 Node 20 同源探针。Preview 下需显式开启、运营临时令牌、严格符合数据库绑定域名；不返回密钥、主机、标记或上游错误。仅允许预先验证的测试后台直传 Preview，不允许 Production，不使用非本次项目资源。
+- 本机定向：`node --test tests/makers-stage-probe.test.mjs`。它不是全量门户、实机手机或 V1.4 像素验收。上一节 CLI 状态属于历史观察，已不阻塞后续接入。
+## 早期 CLI 观测
 
 - 官方新版 Makers CLI 1.0.2 可在本机隔离缓存运行，`whoami` 退出 0；只读 `workspace list` / `project list` 退出 1，未确认门户独立项目、实际账号配额或目标数据库。浏览器连接本轮超时。不能据此判断该账号未获批、额度耗尽或没有访问权限。
 - 官方 [数据库命令说明](https://pages.edgeone.ai/zh/document/makers-cli-database)提供 `db list`、`db quota`、`db bindings` 作为只读入口。[配额 API](https://pages.edgeone.ai/zh/document/api-86984)按账户统计已用数据库，调用要提供用于验证账号归属的 Makers ZoneId。套餐的公开上限不是当前账户可用余额。
