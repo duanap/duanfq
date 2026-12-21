@@ -1,11 +1,15 @@
 """一个真实 SQLite、四类公开快照、一个 Astro 输出和实际浏览器的组合回归。"""
+import argparse
+from datetime import datetime
 from functools import partial
 from hashlib import sha256
 from http.server import ThreadingHTTPServer
+import json
 import os
 from pathlib import Path
 import re
 import runpy
+import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -16,7 +20,7 @@ from playwright.sync_api import expect, sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 NODE=os.environ.get("PORTAL_TEST_NODE","node")
 sys.path.insert(0,str(ROOT/"scripts"))
-from lifecycle_publish import stage_migration,build_candidate
+from lifecycle_publish import MANIFEST_NAME, SNAPSHOTS, stage_migration, build_candidate, freeze, git_head, stage_inputs
 from blog_publish import PublishError
 
 BRIDGE=runpy.run_path(str(ROOT/"tests/live-interactions-e2e.py"))
@@ -54,6 +58,8 @@ try{
    settings.rss=true;settings.profile.contactUrl='https://unpublished.example.test/private';
    const edited=store.siteSettings.change(initial.revision,settings,1,instant);
    store.siteSettings.publish(edited.revision,1,instant);
+ }else if(phase==='draft-only'){
+   store.createDraft({kind:'post',slug:'never-ship-new-draft',title:'只修改后台草稿',markdown:'private-draft-sentinel-930'},1,instant);
  }else{
    const fixture=new DatabaseSync(path,{readOnly:true});
    try{
@@ -115,7 +121,47 @@ def browse(database,out,temp):
                 proc.terminate();proc.wait(timeout=8)
 
 
+def inspect_inputs(database,temp,label,mode=None):
+    mode=mode or label
+    frozen=temp/("frozen-"+label+".sqlite")
+    freeze(database,frozen)
+    directory=temp/("inputs-"+label)
+    env={**os.environ}
+    fingerprint,manifest=stage_inputs(frozen,directory,node=NODE,env=env,mode=mode)
+    expected={MANIFEST_NAME,*(name+".json" for name in SNAPSHOTS)}
+    assert {item.name for item in directory.iterdir()}==expected
+    assert env["PORTAL_BUILD_MODE"]==mode
+    assert Path(env["PORTAL_RELEASE_MANIFEST"])==directory/MANIFEST_NAME
+    assert json.loads((directory/MANIFEST_NAME).read_bytes())==manifest
+    assert manifest["format"]==1 and manifest["schemaVersion"]==5 and manifest["mode"]==mode
+    assert manifest["sourceCommit"]==git_head()
+    expected_revision=sha256("".join(f"{key}:{manifest['snapshots'][key]}\n" for key in ("site","blog","moments","works")).encode("ascii")).hexdigest()
+    assert manifest["contentRevision"]==expected_revision
+    assert re.fullmatch(r"[a-z0-9-]+",manifest["releaseId"])
+    assert datetime.fromisoformat(manifest["builtAt"]).utcoffset().total_seconds()==0
+    for name,key in SNAPSHOTS.items():
+        payload=directory/(name+".json")
+        raw=payload.read_bytes()
+        assert not payload.stat().st_mode & 0o200
+        assert sha256(raw).hexdigest()==manifest["snapshots"][name]==fingerprint[key]
+        assert b"private-draft-sentinel-930" not in raw
+        assert b"unpublished.example.test" not in raw
+    return manifest
+
+
+def must_fail(action,error):
+    try:
+        action()
+    except PublishError as exc:
+        assert error in str(exc), exc
+    else:
+        raise AssertionError("候选应拒绝："+error)
+
+
 def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--inputs-only",action="store_true",help="只验证 Python 合同，不运行 Astro 或浏览器")
+    options=parser.parse_args()
     scratch=ROOT/"test-results"
     scratch.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="portal-lifecycle-e2e-",dir=scratch) as directory:
@@ -127,16 +173,43 @@ def main():
         migrated=stage_migration(source,database)
         assert sha256(source.read_bytes()).hexdigest()==before
         assert set(migrated)=={"blog","moments","works"}
-        try:
-            build_candidate(database,temp/"must-not-write",node=NODE)
-        except PublishError:
-            pass
-        else:
-            raise AssertionError("未发布设置不应被悄悄带入联合候选")
+        blocked=temp/"must-not-write"
+        for mode in (None,"preview","production"):
+            must_fail(lambda: build_candidate(database,blocked,node=NODE,mode=mode),"必须先确认并发布隔离库的站点设置")
+        must_fail(lambda: build_candidate(database,blocked,node=NODE,mode="production",allow_legacy_site=True),"禁止旧站点回填")
+        assert not blocked.exists()
         write("publish",database)
+        old_source=sha256(database.read_bytes()).hexdigest()
+        preview=inspect_inputs(database,temp,"preview")
+        production=inspect_inputs(database,temp,"production")
+        assert preview["contentRevision"]==production["contentRevision"]
+        assert preview["snapshots"]==production["snapshots"] and preview["releaseId"]!=production["releaseId"]
+        assert sha256(database.read_bytes()).hexdigest()==old_source
+        write("draft-only",database)
+        assert sha256(database.read_bytes()).hexdigest()!=old_source
+        post_draft=inspect_inputs(database,temp,"preview-post-draft","preview")
+        assert post_draft["contentRevision"]==preview["contentRevision"] and post_draft["snapshots"]==preview["snapshots"]
+
+        broken=temp/"broken-relation.sqlite"
+        freeze(database,broken)
+        db=sqlite3.connect(broken)
+        try:
+            with db:
+                db.execute("UPDATE published SET title='未匹配修订的公开标题' WHERE slug='combo-blog'")
+        finally:
+            db.close()
+        must_fail(lambda: build_candidate(broken,temp/"blocked-relation",node=NODE,mode="preview"),
+                  "公开内容与已发布修订的关系不一致")
+        assert not (temp/"blocked-relation").exists()
+        if options.inputs_only:
+            print("严格预览/生产模式四份同源快照、字节指纹、缺设置和损坏关系均通过；未执行 Astro 和浏览器。")
+            return
         out=temp/"public"
-        actual=build_candidate(database,out,node=NODE,live=True)
+        actual=build_candidate(database,out,node=NODE,live=True,mode="preview")
+        assert actual["manifest"]["contentRevision"]==preview["contentRevision"]
+        assert actual["manifest"]["snapshots"]==preview["snapshots"]
         assert len(actual["sha256"])==4
+        assert not any(item.name in {MANIFEST_NAME,*(name+".json" for name in SNAPSHOTS)} for item in out.rglob("*"))
         for file in out.rglob("*"):
             if file.suffix in {".js",".mjs",".html",".xml",".json"}:
                 body=file.read_bytes()
@@ -146,7 +219,7 @@ def main():
         previous=tree_digest(out)
         write("bad",database)
         try:
-            build_candidate(database,temp/"blocked",node=NODE)
+            build_candidate(database,temp/"blocked",node=NODE,mode="production")
         except PublishError:
             pass
         else:
