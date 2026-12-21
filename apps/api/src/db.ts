@@ -9,39 +9,15 @@ import { DatabaseSync } from "node:sqlite";
 import { isAbsolute } from "node:path";
 import { interactionMigration, openInteractions } from "./interactions.ts";
 
-export const kinds = [
-  "post",
-  "moment",
-  "project",
-  "project-changelog",
-  "tag",
-  "category",
-  "link",
-  "link-category",
-  "media",
-  "music",
-  "anniversary",
-  "home",
-  "profile",
-  "site",
-] as const;
-export type Kind = (typeof kinds)[number];
-export interface ContentInput {
-  kind: Kind;
-  slug: string;
-  title: string;
-  markdown: string;
-}
+import type { ContentInput, Kind, PublicEntry } from "./public-content.ts";
+export { kinds } from "./public-content.ts";
+export type { ContentInput, Kind, PublicEntry } from "./public-content.ts";
+
 export interface Entry extends ContentInput {
   id: number;
   revision: number;
   updatedAt: number;
   deletedAt: number | null;
-}
-export interface PublicEntry extends ContentInput {
-  id: number;
-  revision: number;
-  publishedAt: number;
 }
 export class DataError extends Error {
   code: "missing" | "conflict";

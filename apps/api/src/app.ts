@@ -7,7 +7,8 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
 import { interactionRoutes } from "./interaction-routes.ts";
 import rateLimit from "@fastify/rate-limit";
-import { DataError, kinds } from "./db.ts";
+import { DataError } from "./db.ts";
+import { kinds, publicContent, publicRules } from "./public-content.ts";
 import type { ContentInput, Kind, Store } from "./db.ts";
 import {
   sameToken,
@@ -22,8 +23,8 @@ const enumKind = { type: "string", enum: [...kinds] };
 const slug = {
   type: "string",
   minLength: 1,
-  maxLength: 96,
-  pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+  maxLength: publicRules.maxSlug,
+  pattern: publicRules.slug,
 };
 const positive = {
   type: "integer",
@@ -42,16 +43,16 @@ const object = (
 const pageQuery = object(
   {
     kind: enumKind,
-    page: { ...positive, maximum: 10000 },
-    limit: { ...positive, maximum: 50 },
+    page: { ...positive, maximum: publicRules.maxPage },
+    limit: { ...positive, maximum: publicRules.maxLimit },
   },
   ["kind"],
 );
 const adminPageQuery = object(
   {
     kind: enumKind,
-    page: { ...positive, maximum: 10000 },
-    limit: { ...positive, maximum: 50 },
+    page: { ...positive, maximum: publicRules.maxPage },
+    limit: { ...positive, maximum: publicRules.maxLimit },
     project: slug,
     version: { type: "string", minLength: 1, maxLength: 80 },
     order: { enum: ["updated", "date"] },
@@ -218,24 +219,17 @@ export async function makeApp({
     skipOnError: false,
   });
   app.get("/health", async () => ok({ healthy: true }));
+  const publicRead = publicContent(store);
   app.get<{ Querystring: Page }>(
     "/api/v1/content",
     { schema: { querystring: pageQuery } },
-    async ({ query }) => {
-      const size = query.limit ?? 20,
-        num = query.page ?? 1;
-      return page(
-        store.publicList(query.kind, size + 1, (num - 1) * size),
-        num,
-        size,
-      );
-    },
+    async ({ query }) => publicRead.list(query),
   );
   app.get<{ Params: { kind: Kind; slug: string } }>(
     "/api/v1/content/:kind/:slug",
     { schema: { params: object({ kind: enumKind, slug }) } },
     async ({ params }) =>
-      ok(store.publicDetail(params.kind, params.slug) ?? missing()),
+      (await publicRead.detail(params.kind, params.slug)) ?? missing(),
   );
   await app.register(
     async function adminRoutes(router) {
