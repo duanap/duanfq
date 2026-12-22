@@ -4,6 +4,8 @@ import {
   stageDraftsRpc,
   stageDraftReadRpc,
   stageDraftEditRpc,
+  stageDraftCreateRpc,
+  stageDraftListRpc,
   stageHistoryRpc,
   stageRestoreRpc,
 } from "../../../lib/stage-admin/edge-cloud-stage-admin.js";
@@ -15,10 +17,16 @@ const allowedRpc = new Map([
   [stageDraftsRpc, []],
   [stageDraftReadRpc, ["p_actor", "p_id"]],
   [
+    stageDraftCreateRpc,
+    ["p_actor", "p_kind", "p_markdown", "p_now", "p_slug", "p_title"],
+  ],
+  [stageDraftListRpc, ["p_actor", "p_kind", "p_limit", "p_offset"]],
+  [
     stageDraftEditRpc,
     [
       "p_actor",
       "p_expected_revision",
+      "p_expected_slug",
       "p_id",
       "p_markdown",
       "p_now",
@@ -79,10 +87,10 @@ function attestedOrigin(request, key, expires) {
   return timingSafeEqual(expected, Buffer.from(proof, "hex")) ? origin : null;
 }
 
-async function boundedJson(response) {
+async function boundedJson(response, maxBytes = 4096) {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("missing body");
-  const bytes = new Uint8Array(4096);
+  const bytes = new Uint8Array(maxBytes);
   let size = 0;
   try {
     while (true) {
@@ -171,12 +179,15 @@ export function createStageAdminGateway(
             signal: AbortSignal.timeout(4000),
           });
           if (response.redirected) throw new Error("unexpected redirect");
-          const json = await boundedJson(response);
+          const json = await boundedJson(
+            response,
+            name === stageDraftListRpc ? 8192 : 4096,
+          );
           if (!response.ok) {
             return {
               data: null,
               error: {
-                code: ["P7101", "P7102"].includes(json?.code)
+                code: ["P7101", "P7102", "P7103"].includes(json?.code)
                   ? json.code
                   : "unavailable",
               },

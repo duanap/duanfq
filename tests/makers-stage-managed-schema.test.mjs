@@ -78,7 +78,11 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
   await pg.exec(editInstall);
   const readDraft = "SELECT * FROM public.portal_stage_draft_read_v1($1,$2)";
   const editDraft =
-    "SELECT * FROM public.portal_stage_draft_edit_v1($1,$2,$3,$4,$5,$6)";
+    "SELECT * FROM public.portal_stage_draft_edit_v1($1,$2,$3,$4,$5,$6,$7)";
+  const createDraft =
+    "SELECT * FROM public.portal_stage_draft_create_v1($1,$2,$3,$4,$5,$6)";
+  const listDraft =
+    "SELECT * FROM public.portal_stage_draft_list_v1($1,$2,$3,$4)";
   const history =
     "SELECT * FROM public.portal_stage_revision_history_v1($1,$2)";
   const restore =
@@ -104,6 +108,7 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
       pg.query(editDraft, [
         7600011,
         1,
+        "portal-stage-blog-first",
         "Synthetic draft",
         "Synthetic new body.",
         7600001,
@@ -191,11 +196,30 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
   const edited = await pg.query(editDraft, [
     7600012,
     1,
+    "portal-stage-moment-first",
     "Synthetic draft",
     "Synthetic new unchanged public body.",
     7600001,
     1788000003000,
   ]);
   assert.equal(edited.rows[0].revision, "2");
+  const created = await pg.query(createDraft, [
+    "post",
+    "portal-stage-post-example",
+    "Synthetic example",
+    "Synthetic example body.",
+    7600001,
+    1788000003500,
+  ]);
+  assert.equal(created.rows[0].id, "7600101");
+  assert.deepEqual(
+    (await pg.query(listDraft, ["post", 0, 2, 7600001])).rows.map(
+      (row) => row.id,
+    ),
+    ["7600101", "7600011"],
+  );
+  assert.ok(
+    !(await pg.query(listDraft, ["post", 0, 2, 7600001])).rows[0].markdown,
+  );
   assert.deepEqual(await revisions(), ["1", "1"]);
 });

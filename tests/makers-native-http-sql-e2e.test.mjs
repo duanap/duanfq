@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
+import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
@@ -26,9 +27,19 @@ const map = {
   portal_admin_session_revoke_v1: ["p_digest"],
   portal_stage_revision_history_v1: ["p_id", "p_actor"],
   portal_stage_draft_read_v1: ["p_id", "p_actor"],
+  portal_stage_draft_create_v1: [
+    "p_kind",
+    "p_slug",
+    "p_title",
+    "p_markdown",
+    "p_actor",
+    "p_now",
+  ],
+  portal_stage_draft_list_v1: ["p_kind", "p_offset", "p_limit", "p_actor"],
   portal_stage_draft_edit_v1: [
     "p_id",
     "p_expected_revision",
+    "p_expected_slug",
     "p_title",
     "p_markdown",
     "p_actor",
@@ -212,7 +223,9 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
           name === "portal_stage_restore_revision_v1" ||
           name === "portal_stage_revision_history_v1" ||
           name === "portal_stage_draft_read_v1" ||
-          name === "portal_stage_draft_edit_v1";
+          name === "portal_stage_draft_edit_v1" ||
+          name === "portal_stage_draft_create_v1" ||
+          name === "portal_stage_draft_list_v1";
         const statement = rowsResult
           ? "SELECT * FROM " + call
           : "SELECT " + call + " AS value";
@@ -229,7 +242,9 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
           name === "portal_stage_restore_revision_v1" ||
           name === "portal_stage_revision_history_v1" ||
           name === "portal_stage_draft_read_v1" ||
-          name === "portal_stage_draft_edit_v1"
+          name === "portal_stage_draft_edit_v1" ||
+          name === "portal_stage_draft_create_v1" ||
+          name === "portal_stage_draft_list_v1"
           ? rows
           : rows[0].value,
       );
@@ -238,16 +253,59 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     }
   };
   let gateway = createStageAdminGateway(env, rpcTransport);
+  const browserEnabled = process.env.PORTAL_RUN_STAGE_BROWSER === "1";
+  const browserFiles = new URL("../apps/admin/dist/", import.meta.url);
   const server = createServer(async (req, res) => {
     try {
+      if (
+        browserEnabled &&
+        req.method === "GET" &&
+        req.url?.startsWith("/admin/")
+      ) {
+        const rel =
+          req.url === "/admin/"
+            ? "index.html"
+            : req.url.slice("/admin/".length);
+        if (
+          rel !== "index.html" &&
+          !/^assets\/[A-Za-z0-9_.-]+\.(?:css|js)$/.test(rel)
+        ) {
+          res.writeHead(404).end();
+          return;
+        }
+        const data = await readFile(new URL(rel, browserFiles));
+        res.writeHead(200, {
+          "content-type": rel.endsWith(".js")
+            ? "text/javascript"
+            : rel.endsWith(".css")
+              ? "text/css"
+              : "text/html",
+        });
+        res.end(data);
+        return;
+      }
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const body = chunks.length ? Buffer.concat(chunks) : undefined;
+      const headers = new Headers(req.headers);
+      const fixtureOrigin = "http://127.0.0.1:" + server.address().port;
+      // Local-only browser fixture: translate its verified loopback browser origin and
+      // authenticate the isolated platform emulator; the app still enforces session + CSRF.
+      if (
+        browserEnabled &&
+        headers.get("referer") === fixtureOrigin + "/admin/" &&
+        headers.get("sec-fetch-site") === "same-origin" &&
+        (!headers.get("origin") || headers.get("origin") === fixtureOrigin)
+      ) {
+        if (headers.has("origin")) headers.set("origin", stage);
+        headers.set("x-portal-stage-expected-origin", stage);
+        headers.set("x-portal-stage-origin-proof", proof);
+      }
       // Cloud Functions does not provide getReader() on its original body.
       const got = await gateway({
         url: "http://makers-internal.invalid" + req.url,
         method: req.method,
-        headers: new Headers(req.headers),
+        headers,
         body,
       });
       res.writeHead(got.status, Object.fromEntries(got.headers));
@@ -675,6 +733,98 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
   const newDraft = (await edited.find((reply) => reply.ok).json()).data;
   assert.equal(newDraft.revision, 5);
   assert.equal(newDraft.markdown, editBody.markdown);
+  const query = "/content?kind=post&page=1&limit=1";
+  assert.equal((await call(query)).status, 401);
+  assert.equal(
+    (await call(query + "&limit=2", "GET", undefined, cookie)).status,
+    400,
+  );
+  assert.equal(
+    (
+      await call(
+        "/content?kind=post&page=1&look=private",
+        "GET",
+        undefined,
+        cookie,
+      )
+    ).status,
+    400,
+  );
+  const creation = {
+    kind: "post",
+    slug: "portal-stage-post-queue-one",
+    title: "Synthetic browser new",
+    markdown: "Synthetic new draft.",
+  };
+  assert.equal((await call("/content", "POST", creation, cookie)).status, 403);
+  assert.equal(
+    (
+      await call(
+        "/content",
+        "POST",
+        { ...creation, slug: "real-personal-post" },
+        authorized,
+      )
+    ).status,
+    400,
+  );
+  const created = await Promise.all([
+    call("/content", "POST", creation, authorized),
+    call("/content", "POST", creation, authorized),
+  ]);
+  assert.deepEqual(created.map((reply) => reply.status).sort(), [201, 409]);
+  const firstNew = (await created.find((reply) => reply.ok).json()).data;
+  assert.equal(firstNew.revision, 1);
+  assert.equal(firstNew.id, 7600101);
+  assert.deepEqual(
+    (
+      await (
+        await call("/content/" + firstNew.id, "GET", undefined, cookie)
+      ).json()
+    ).data,
+    firstNew,
+  );
+  const first = await (await call(query, "GET", undefined, cookie)).json();
+  assert.deepEqual(first.pagination, { page: 1, limit: 1, hasMore: true });
+  assert.deepEqual(
+    first.data.map((row) => row.id),
+    [firstNew.id],
+  );
+  assert.ok(!("markdown" in first.data[0]));
+  const next = await (
+    await call("/content?kind=post&page=2&limit=1", "GET", undefined, cookie)
+  ).json();
+  assert.deepEqual(
+    next.data.map((row) => row.id),
+    [7600011],
+  );
+  assert.equal(next.pagination.hasMore, false);
+  assert.equal(
+    (
+      await call(
+        "/content/" + firstNew.id,
+        "PATCH",
+        {
+          revision: 1,
+          slug: firstNew.slug,
+          title: "Synthetic updated new",
+          markdown: "Synthetic updated.",
+        },
+        authorized,
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await pg.query(
+        "SELECT count(*)::int AS n FROM " +
+          n +
+          ".audit_events WHERE action='draft.create'",
+      )
+    ).rows[0].n,
+    1,
+  );
   assert.deepEqual(
     (await (await call(draftPath, "GET", undefined, cookie)).json()).data,
     newDraft,
@@ -684,7 +834,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
       await pg.query(
         "SELECT count(*)::int AS n FROM " +
           n +
-          ".audit_events WHERE action='draft.update'",
+          ".audit_events WHERE action='draft.update' AND subject_id=7600011",
       )
     ).rows[0].n,
     1,
@@ -754,6 +904,59 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     beforeExpired,
   );
   assert.ok(Object.keys(map).every((name) => traced.includes(name)));
+  if (browserEnabled) {
+    // Allocate fixtures via normal auth; one loopback login in addition to the browser login.
+    const authorizedBrowserPrep = await call("/login", "POST", {
+      username: "portal-stage-synthetic",
+      password,
+    });
+    assert.equal(authorizedBrowserPrep.status, 200);
+    const prep = {
+      cookie: authorizedBrowserPrep.headers.get("set-cookie").split(";")[0],
+      "x-csrf-token": (await authorizedBrowserPrep.json()).data.csrf,
+    };
+    for (let i = 0; i < 7; i++)
+      assert.equal(
+        (
+          await call(
+            "/content",
+            "POST",
+            {
+              kind: "post",
+              slug: "portal-stage-post-browser-seed-" + i,
+              title: "Synthetic page row " + i,
+              markdown: "Synthetic pagination fixture.",
+            },
+            prep,
+          )
+        ).status,
+        201,
+      );
+    assert.equal((await call("/logout", "POST", undefined, prep)).status, 204);
+    await new Promise((resolve, reject) => {
+      const child = spawn("python", ["-B", "tests/makers-browser-drafts.py"], {
+        cwd: new URL("../", import.meta.url),
+        windowsHide: true,
+        stdio: ["pipe", "inherit", "inherit"],
+      });
+      child.once("error", reject);
+      child.once("exit", (code) =>
+        code === 0
+          ? resolve()
+          : reject(new Error("React browser fixture failed")),
+      );
+      child.stdin.end(JSON.stringify({ origin: base, password }));
+    });
+    const saved = await pg.query(
+      "SELECT revision::int AS revision, markdown FROM " +
+        n +
+        ".documents WHERE slug='portal-stage-post-browser-go'",
+    );
+    assert.deepEqual(saved.rows, [
+      { revision: 2, markdown: "Synthetic edited from React." },
+    ]);
+    assert.deepEqual(await projection(), lastPublic);
+  }
   if (process.env.PORTAL_SYNTHETIC_PROJECTION_OUT)
     await writeFile(
       process.env.PORTAL_SYNTHETIC_PROJECTION_OUT,

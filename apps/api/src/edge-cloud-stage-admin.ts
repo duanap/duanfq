@@ -21,6 +21,12 @@ export const stageRestoreRpc = "portal_stage_restore_revision_v1";
 export const stageHistoryRpc = "portal_stage_revision_history_v1";
 export const stageDraftReadRpc = "portal_stage_draft_read_v1";
 export const stageDraftEditRpc = "portal_stage_draft_edit_v1";
+export const stageDraftCreateRpc = "portal_stage_draft_create_v1";
+export const stageDraftListRpc = "portal_stage_draft_list_v1";
+const createdDraftSlug = /^portal-stage-post-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const draftTitle = /^Synthetic [ -~]{1,118}$/;
+const draftMarkdown = /^Synthetic [ -~]{1,1014}$/;
+const draftCollectionPath = "/api/v1/admin/content";
 
 const drafts = [
   { id: "7600011", kind: "post", slug: "portal-stage-blog-first" },
@@ -33,6 +39,47 @@ function revisionOf(value: unknown) {
   const revision = Number(value);
   if (!Number.isSafeInteger(revision)) throw new Error("unexpected revision");
   return revision;
+}
+
+function isFixtureIdentity(id: string, kind: unknown, slug: unknown) {
+  const frozen = drafts.find((entry) => entry.id === id);
+  if (frozen) return kind === frozen.kind && slug === frozen.slug;
+  return (
+    /^76001(?:0[1-9]|1[0-9]|20)$/.test(id) &&
+    kind === "post" &&
+    typeof slug === "string" &&
+    slug.length <= 55 &&
+    createdDraftSlug.test(slug)
+  );
+}
+
+function articleOf(input: unknown, withBody: boolean) {
+  if (
+    !input ||
+    typeof input !== "object" ||
+    Array.isArray(input) ||
+    Object.keys(input).length !== (withBody ? 7 : 6)
+  )
+    throw new Error("invalid article shape");
+  const row = input as Record<string, unknown>;
+  if (
+    typeof row.id !== "string" ||
+    !isFixtureIdentity(row.id, row.kind, row.slug) ||
+    typeof row.title !== "string" ||
+    !draftTitle.test(row.title) ||
+    (withBody &&
+      (typeof row.markdown !== "string" || !draftMarkdown.test(row.markdown)))
+  )
+    throw new Error("invalid synthetic article");
+  return {
+    id: Number(row.id),
+    kind: row.kind,
+    slug: row.slug,
+    title: row.title,
+    ...(withBody ? { markdown: row.markdown } : {}),
+    revision: revisionOf(row.revision),
+    updatedAt: revisionOf(row.updated_at),
+  };
 }
 
 function draftStatus(input: unknown) {
@@ -65,7 +112,8 @@ const stageHost =
   /^https:\/\/(?:duanfq-admin-staging|duanfq-runtime-diagnostic)-[a-z0-9]{6,32}\.edgeone\.run$/;
 const stageRestorePath =
   /^\/api\/v1\/admin\/content\/(7600011|7600012)\/restore$/;
-const stageDraftPath = /^\/api\/v1\/admin\/content\/(7600011|7600012)$/;
+const stageDraftPath =
+  /^\/api\/v1\/admin\/content\/(7600011|7600012|76001(?:0[1-9]|1[0-9]|20))$/;
 const stageHistoryPath =
   /^\/api\/v1\/admin\/content\/(7600011|7600012)\/revisions$/;
 const stagePublicationPath =
@@ -293,13 +341,162 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
     }
   }
 
+  async function collection(request: Request, url: URL, at: number) {
+    if (options?.enableSyntheticDraft !== true) return hidden();
+    const editing = request.method === "POST";
+    if (request.method !== "GET" && !editing)
+      return failure(405, "请求方法不支持", { Allow: "GET, POST" });
+    try {
+      const { administratorId } = editing
+        ? await gate.authorizeMutation(request)
+        : await gate.authorizeRead(request);
+      if (!editing) {
+        if (
+          url.search.length > 96 ||
+          [...url.searchParams.keys()].some(
+            (k) => !["kind", "page", "limit"].includes(k),
+          ) ||
+          [...url.searchParams.keys()].some(
+            (k) => url.searchParams.getAll(k).length !== 1,
+          )
+        )
+          return failure(400, "分页参数不正确");
+        const kind = url.searchParams.get("kind");
+        const page = url.searchParams.get("page") ?? "1",
+          limit = url.searchParams.get("limit") ?? "8";
+        if (
+          (kind !== "post" && kind !== "moment") ||
+          !/^(?:[1-9]|1[0-9]|20)$/.test(page) ||
+          !/^(?:[1-9]|10)$/.test(limit)
+        )
+          return failure(400, "只支持合成博客及朋友圈的有限分页");
+        const num = Number(page),
+          size = Number(limit);
+        const reply = await client.rpc(stageDraftListRpc, {
+          p_kind: kind,
+          p_offset: (num - 1) * size,
+          p_limit: size + 1,
+          p_actor: administratorId,
+        });
+        if (
+          !reply ||
+          typeof reply !== "object" ||
+          !("error" in reply) ||
+          reply.error !== null ||
+          !("data" in reply) ||
+          !Array.isArray(reply.data) ||
+          reply.data.length > size + 1
+        )
+          return offline();
+        const items = reply.data.map((row) => articleOf(row, false));
+        if (
+          items.some((row) => row.kind !== kind) ||
+          new Set(items.map((row) => row.id)).size !== items.length ||
+          items.some(
+            (row, index) =>
+              index > 0 &&
+              (items[index - 1]!.updatedAt < row.updatedAt ||
+                (items[index - 1]!.updatedAt === row.updatedAt &&
+                  items[index - 1]!.id <= row.id)),
+          )
+        )
+          return offline();
+        return result(200, {
+          data: items.slice(0, size),
+          pagination: { page: num, limit: size, hasMore: items.length > size },
+        });
+      }
+      if (url.href.includes("?")) return hidden();
+      if (
+        request.headers
+          .get("content-type")
+          ?.split(";")[0]
+          ?.trim()
+          .toLowerCase() !== "application/json"
+      )
+        return failure(415, "草稿请求须使用 JSON");
+      let value: unknown;
+      try {
+        value = await boundedHttpJson(request, 3072);
+      } catch (error) {
+        return error instanceof HttpBodyTooLarge
+          ? failure(413, "草稿请求过大")
+          : failure(400, "草稿数据无效");
+      }
+      if (
+        !value ||
+        typeof value !== "object" ||
+        Object.keys(value).length !== 4 ||
+        !("kind" in value) ||
+        value.kind !== "post" ||
+        !("slug" in value) ||
+        typeof value.slug !== "string" ||
+        value.slug.length > 55 ||
+        !createdDraftSlug.test(value.slug) ||
+        !("title" in value) ||
+        typeof value.title !== "string" ||
+        !draftTitle.test(value.title) ||
+        !("markdown" in value) ||
+        typeof value.markdown !== "string" ||
+        !draftMarkdown.test(value.markdown)
+      )
+        return failure(400, "只允许新建指定路径的合成博客草稿");
+      const reply = await client.rpc(stageDraftCreateRpc, {
+        p_actor: administratorId,
+        p_kind: value.kind,
+        p_slug: value.slug,
+        p_title: value.title,
+        p_markdown: value.markdown,
+        p_now: at,
+      });
+      if (
+        !reply ||
+        typeof reply !== "object" ||
+        !("error" in reply) ||
+        !("data" in reply)
+      )
+        return offline();
+      if (
+        reply.data === null &&
+        reply.error &&
+        typeof reply.error === "object" &&
+        "code" in reply.error
+      ) {
+        if (reply.error.code === "P7102") return failure(409, "草稿地址已存在");
+        if (reply.error.code === "P7103")
+          return failure(409, "合成隔离草稿数量已达上限");
+      }
+      if (
+        reply.error !== null ||
+        !Array.isArray(reply.data) ||
+        reply.data.length !== 1
+      )
+        return offline();
+      const row = articleOf(reply.data[0], true);
+      if (
+        row.slug !== value.slug ||
+        row.kind !== value.kind ||
+        row.markdown !== value.markdown ||
+        row.title !== value.title ||
+        row.revision !== 1 ||
+        row.updatedAt !== at ||
+        row.id < 7600101
+      )
+        return offline();
+      return result(201, { data: row });
+    } catch (error) {
+      if (error instanceof WebSessionError)
+        return failure(error.status, error.message);
+      return offline();
+    }
+  }
+
   async function draft(request: Request, id: string, at: number) {
     if (options?.enableSyntheticDraft !== true) return hidden();
     if (request.method !== "GET" && request.method !== "PATCH")
       return failure(405, "请求方法不支持", { Allow: "GET, PATCH" });
     try {
       const fixture = drafts.find((entry) => entry.id === id);
-      if (!fixture) return hidden();
       const edit = request.method === "PATCH";
       const { administratorId } = edit
         ? await gate.authorizeMutation(request)
@@ -329,7 +526,9 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
           typeof value !== "object" ||
           Object.keys(value).length !== 4 ||
           !("slug" in value) ||
-          value.slug !== fixture.slug ||
+          (fixture
+            ? value.slug !== fixture.slug
+            : !isFixtureIdentity(id, "post", value.slug)) ||
           !("title" in value) ||
           typeof value.title !== "string" ||
           !/^Synthetic [ -~]{1,118}$/.test(value.title) ||
@@ -347,6 +546,7 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
         args = {
           ...base,
           p_expected_revision: value.revision,
+          p_expected_slug: String(value.slug),
           p_title: value.title,
           p_markdown: value.markdown,
           p_now: at,
@@ -379,41 +579,18 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
         reply.data.length !== 1
       )
         return offline();
-      const row = reply.data[0];
-      if (
-        !row ||
-        typeof row !== "object" ||
-        Object.keys(row).length !== 7 ||
-        row.id !== id ||
-        row.kind !== fixture.kind ||
-        row.slug !== fixture.slug ||
-        typeof row.title !== "string" ||
-        !/^Synthetic [ -~]{1,118}$/.test(row.title) ||
-        typeof row.markdown !== "string" ||
-        !/^Synthetic [ -~]{1,1014}$/.test(row.markdown)
-      )
-        return offline();
-      const revision = revisionOf(row.revision);
-      const updatedAt = revisionOf(row.updated_at);
+      const row = articleOf(reply.data[0], true);
+      if (row.id !== Number(id)) return offline();
       if (
         edit &&
-        (revision !== expected ||
-          updatedAt !== at ||
+        (row.revision !== expected ||
+          row.updatedAt !== at ||
+          row.slug !== args.p_expected_slug ||
           row.title !== args.p_title ||
           row.markdown !== args.p_markdown)
       )
         return offline();
-      return result(200, {
-        data: {
-          id: Number(id),
-          kind: row.kind,
-          slug: row.slug,
-          title: row.title,
-          markdown: row.markdown,
-          revision,
-          updatedAt,
-        },
-      });
+      return result(200, { data: row });
     } catch (error) {
       if (error instanceof WebSessionError)
         return failure(error.status, error.message);
@@ -481,7 +658,11 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
 
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
-    if (url.origin !== origin || url.href.includes("?") || url.hash)
+    if (
+      url.origin !== origin ||
+      (url.href.includes("?") && url.pathname !== draftCollectionPath) ||
+      url.hash
+    )
       return hidden();
     const at = now();
     if (
@@ -491,6 +672,8 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
       loginUntil - at > 24 * 60 * 60 * 1000
     )
       return hidden();
+    if (url.pathname === draftCollectionPath)
+      return collection(request, url, at);
     if (stagePublicationPath.test(url.pathname)) return publish(request);
     const restorePath = stageRestorePath.exec(url.pathname);
     if (restorePath) return restore(request, restorePath[1]!, at);
