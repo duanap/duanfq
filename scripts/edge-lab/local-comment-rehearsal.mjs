@@ -21,9 +21,16 @@ const json = (data, status, extra) =>
     },
   });
 
-export function localCommentSubmission(
+export const localCommentSubmission = (origin, dependencies) =>
+  localSubmission(origin, dependencies, false);
+
+export const localFriendSubmission = (origin, dependencies) =>
+  localSubmission(origin, dependencies, true);
+
+function localSubmission(
   origin,
   { insertPending, readJson, tooLarge, now = Date.now },
+  friend,
 ) {
   const target = new URL(origin);
   if (
@@ -37,7 +44,11 @@ export function localCommentSubmission(
     const fail = (status, message, headers) =>
       json({ error: { code: status, message } }, status, headers);
     const url = new URL(request.url);
-    const kind = topics.get(url.pathname);
+    const kind = friend
+      ? url.pathname === "/api/v1/friend-applications"
+        ? "friend"
+        : null
+      : topics.get(url.pathname);
     if (!kind || url.origin !== origin || url.search || url.hash)
       return fail(404, "页面不存在");
     if (request.method !== "POST")
@@ -65,34 +76,45 @@ export function localCommentSubmission(
         ? fail(413, "留言请求过大")
         : fail(400, "留言请求无效");
     }
+    const fields = friend ? ["name", "url", "summary"] : ["nickname", "text"];
     if (
       !body ||
       typeof body !== "object" ||
       Array.isArray(body) ||
-      Object.keys(body).length !== 2 ||
-      !Object.hasOwn(body, "nickname") ||
-      !Object.hasOwn(body, "text") ||
-      !synthetic(body.nickname, 40) ||
-      !synthetic(body.text, 410)
+      Object.keys(body).length !== fields.length ||
+      fields.some((key) => !Object.hasOwn(body, key))
     )
-      return fail(400, "本轮仅接收合成昵称和留言正文");
+      return fail(400, "提交参数不正确");
+    if (
+      friend
+        ? !synthetic(body.name, 60) ||
+          !synthetic(body.summary, 410) ||
+          typeof body.url !== "string" ||
+          !/^https:\/\/portal-friend-[a-z0-9]{1,24}\.example\.test\/$/.test(
+            body.url,
+          ) ||
+          /[^!-~]/.test(body.url)
+        : !synthetic(body.nickname, 40) || !synthetic(body.text, 410)
+    )
+      return fail(400, "本轮仅接收指定合成提交");
     const at = now();
     if (!Number.isSafeInteger(at) || at < 60000)
       return fail(503, "留言暂不可用");
     try {
-      const outcome = await insertPending({
-        kind,
-        nickname: body.nickname,
-        text: body.text,
-        at,
-      });
+      const outcome = await insertPending(
+        friend
+          ? { name: body.name, url: body.url, summary: body.summary, at }
+          : { kind, nickname: body.nickname, text: body.text, at },
+      );
       if (outcome !== true) return fail(503, "留言暂不可用");
       return json({ data: { state: "pending" } }, 201);
     } catch (error) {
       if (error?.code === "P7201") return fail(404, "内容未发布或不存在");
       if (error?.code === "P7202")
         return fail(429, "留言过于频繁", { "Retry-After": "60" });
-      if (error?.code === "P7203") return fail(403, "评论已关闭");
+      if (error?.code === "P7203")
+        return fail(403, friend ? "友链申请已关闭" : "评论已关闭");
+      if (error?.code === "P7205") return fail(409, "已有待审核或已审核申请");
       return fail(503, "留言暂不可用");
     }
   };

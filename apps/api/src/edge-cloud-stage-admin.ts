@@ -26,8 +26,15 @@ export const stageDraftCreateRpc = "portal_stage_draft_create_v1";
 export const stageDraftListRpc = "portal_stage_draft_list_v1";
 export const stageCommentListRpc = "portal_stage_review_comments_list_v1";
 export const stageCommentReviewRpc = "portal_stage_review_comment_v1";
+export const stageFriendListRpc = "portal_stage_review_friends_list_v1";
+export const stageFriendReviewRpc = "portal_stage_review_friend_v1";
 const reviewBase = "/api/v1/admin/interactions";
 const reviewComments = reviewBase + "/comments";
+const reviewFriends = reviewBase + "/friends";
+const friendAction =
+  /^\/api\/v1\/admin\/interactions\/friends\/(76200(?:0[1-9]|1[0-9]|20))$/;
+const fixtureFriendUrl =
+  /^https:\/\/portal-friend-[a-z0-9]{1,24}\.example\.test\/$/;
 const reviewAction =
   /^\/api\/v1\/admin\/interactions\/comments\/(7610[01](?:0[1-9]|1[0-9]|20))$/;
 const reviewStates = ["pending", "approved", "rejected", "hidden"];
@@ -140,6 +147,7 @@ interface StageOptions {
   readonly enableSyntheticRestore?: boolean;
   readonly enableSyntheticDraft?: boolean;
   readonly enableSyntheticReview?: boolean;
+  readonly enableSyntheticFriendReview?: boolean;
   readonly enableSyntheticNewDraftPublication?: boolean;
   // The platform binding supplies the service-only client, never a browser value.
   readonly client: {
@@ -683,6 +691,10 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
     at: number,
   ) {
     if (options?.enableSyntheticReview !== true) return hidden();
+    const friends =
+      url.pathname === reviewFriends || friendAction.test(url.pathname);
+    const friendReview = options.enableSyntheticFriendReview === true;
+    if (friends && !friendReview) return hidden();
     const writing = id !== undefined;
     const allowed = writing ? "PUT" : "GET";
     if (request.method !== allowed)
@@ -693,7 +705,12 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
         : gate.authorizeRead(request));
       if (url.pathname === reviewBase + "/policy")
         return result(200, {
-          data: { comments: false, friends: false, stageCommentsOnly: true },
+          data: {
+            comments: false,
+            friends: false,
+            stageCommentsOnly: true,
+            ...(friendReview ? { stageFriendsReview: true } : {}),
+          },
         });
       if (!writing) {
         const filters = url.searchParams;
@@ -701,7 +718,7 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
         const pageText = filters.get("page") ?? "1";
         if (
           !reviewStates.includes(state) ||
-          !/^[1-5]$/.test(pageText) ||
+          !(friends ? /^[1-3]$/ : /^[1-5]$/).test(pageText) ||
           url.search.length > 64 ||
           [...filters.keys()].some(
             (key) =>
@@ -711,12 +728,15 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
         )
           return failure(400, "审核分页参数无效");
         const page = Number(pageText);
-        const reply = await client.rpc(stageCommentListRpc, {
-          p_actor: administratorId,
-          p_state: state,
-          p_limit: 11,
-          p_offset: (page - 1) * 10,
-        });
+        const reply = await client.rpc(
+          friends ? stageFriendListRpc : stageCommentListRpc,
+          {
+            p_actor: administratorId,
+            p_state: state,
+            p_limit: 11,
+            p_offset: (page - 1) * 10,
+          },
+        );
         if (
           !reply ||
           typeof reply !== "object" ||
@@ -728,6 +748,30 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
         )
           return offline();
         const rows = reply.data.map((row) => {
+          if (friends) {
+            if (
+              !row ||
+              typeof row !== "object" ||
+              Object.keys(row).length !== 5 ||
+              typeof row.id !== "string" ||
+              !friendAction.test(reviewFriends + "/" + row.id) ||
+              typeof row.name !== "string" ||
+              !/^Synthetic [ -~]{1,50}$/.test(row.name) ||
+              typeof row.summary !== "string" ||
+              !/^Synthetic [ -~]{1,400}$/.test(row.summary) ||
+              typeof row.url !== "string" ||
+              !fixtureFriendUrl.test(row.url) ||
+              row.state !== state
+            )
+              throw new Error("invalid synthetic friend row");
+            return {
+              id: Number(row.id),
+              name: row.name,
+              url: row.url,
+              summary: row.summary,
+              state,
+            };
+          }
           if (
             !row ||
             typeof row !== "object" ||
@@ -772,21 +816,27 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
         !body ||
         typeof body !== "object" ||
         !("state" in body) ||
-        !("pinned" in body) ||
-        Object.keys(body).length !== 2 ||
+        Object.keys(body).length !== (friends ? 1 : 2) ||
         typeof body.state !== "string" ||
         !reviewStates.slice(1).includes(body.state) ||
-        typeof body.pinned !== "boolean" ||
-        (body.pinned && body.state !== "approved")
+        (!friends &&
+          (!("pinned" in body) ||
+            typeof body.pinned !== "boolean" ||
+            (body.pinned && body.state !== "approved")))
       )
         return failure(400, "审核操作无效");
-      const reply = await client.rpc(stageCommentReviewRpc, {
-        p_actor: administratorId,
-        p_id: Number(id),
-        p_state: body.state,
-        p_pinned: Number(body.pinned),
-        p_now: at,
-      });
+      const reply = await client.rpc(
+        friends ? stageFriendReviewRpc : stageCommentReviewRpc,
+        {
+          p_actor: administratorId,
+          p_id: Number(id),
+          p_state: body.state,
+          ...(friends
+            ? {}
+            : { p_pinned: Number("pinned" in body && body.pinned) }),
+          p_now: at,
+        },
+      );
       if (
         !reply ||
         typeof reply !== "object" ||
@@ -829,7 +879,9 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
     if (
       url.origin !== origin ||
       (url.href.includes("?") &&
-        ![draftCollectionPath, reviewComments].includes(url.pathname)) ||
+        ![draftCollectionPath, reviewComments, reviewFriends].includes(
+          url.pathname,
+        )) ||
       url.hash
     )
       return hidden();
@@ -841,10 +893,12 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
       loginUntil - at > 24 * 60 * 60 * 1000
     )
       return hidden();
-    const reviewId = reviewAction.exec(url.pathname)?.[1];
+    const reviewId = (reviewAction.exec(url.pathname) ??
+      friendAction.exec(url.pathname))?.[1];
     if (
       reviewId ||
       url.pathname === reviewComments ||
+      url.pathname === reviewFriends ||
       url.pathname === reviewBase + "/policy"
     )
       return moderate(request, url, reviewId, at);

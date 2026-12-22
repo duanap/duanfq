@@ -42,6 +42,7 @@ export default function Moderation({
     comments: boolean;
     friends: boolean;
     stageCommentsOnly?: boolean;
+    stageFriendsReview?: boolean;
   } | null>(null);
   const [response, setResponse] = useState("");
   const [error, setError] = useState(false);
@@ -62,6 +63,7 @@ export default function Moderation({
           comments: boolean;
           friends: boolean;
           stageCommentsOnly?: boolean;
+          stageFriendsReview?: boolean;
         };
       }>("/interactions/policy"),
       request<{ data: Item[]; pagination: { hasMore: boolean } }>(
@@ -171,7 +173,7 @@ export default function Moderation({
         >
           评论审核
         </button>
-        {policy && !policy.stageCommentsOnly && (
+        {policy && (!policy.stageCommentsOnly || policy.stageFriendsReview) && (
           <button
             disabled={busy}
             aria-pressed={kind === "friends"}

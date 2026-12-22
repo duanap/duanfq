@@ -7,7 +7,10 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { buildMakersStageAdmin } from "../scripts/build-makers-stage-admin.mjs";
-import { localCommentSubmission } from "../scripts/edge-lab/local-comment-rehearsal.mjs";
+import {
+  localCommentSubmission,
+  localFriendSubmission,
+} from "../scripts/edge-lab/local-comment-rehearsal.mjs";
 
 const stage = "https://duanfq-admin-staging-rehearsal.edgeone.run";
 const fakeDb = "https://makers-synthetic.ap-guangzhou.pg.edgeone.site";
@@ -17,6 +20,13 @@ const n = "portal_migration_v1";
 const api = "/api/v1/admin";
 const map = {
   portal_stage_draft_status_v1: [],
+  portal_stage_review_friends_list_v1: [
+    "p_actor",
+    "p_state",
+    "p_limit",
+    "p_offset",
+  ],
+  portal_stage_review_friend_v1: ["p_actor", "p_id", "p_state", "p_now"],
   portal_stage_review_comments_list_v1: [
     "p_actor",
     "p_state",
@@ -95,7 +105,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
   const pg = await PGlite.create();
   t.after(() => pg.close());
   await pg.exec(
-    "CREATE ROLE service_role; CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE portal_local_comment_writer NOLOGIN; CREATE SCHEMA " +
+    "CREATE ROLE service_role; CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE portal_local_comment_writer NOLOGIN; CREATE ROLE portal_local_friend_writer NOLOGIN; CREATE SCHEMA " +
       n,
   );
   await pg.exec("SET search_path TO " + n + ",pg_catalog;");
@@ -176,6 +186,16 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
       "utf8",
     ),
   );
+  for (const script of [
+    "portal-approved-friends-v1.sql",
+    "portal-local-friends-review-v1.sql",
+  ])
+    await pg.exec(
+      await readFile(
+        new URL("../scripts/edge-lab/" + script, import.meta.url),
+        "utf8",
+      ),
+    );
   const projection = () =>
     pg.transaction(async (sql) => {
       await sql.exec("SET LOCAL ROLE anon");
@@ -235,6 +255,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     PORTAL_STAGE_RESTORE_ENABLED: "1",
     PORTAL_STAGE_DRAFT_ENABLED: "1",
     PORTAL_STAGE_REVIEW_ENABLED: "1",
+    PORTAL_STAGE_FRIEND_REVIEW_ENABLED: "1",
     PORTAL_STAGE_NEW_DRAFT_PUBLICATION_ENABLED: "1",
     PORTAL_STAGE_ADMIN_ORIGIN_PROOF_KEY: signingKey.toString("hex"),
     PORTAL_STAGE_ADMIN_EXPIRES_MS: String(Date.now() + 600000),
@@ -272,6 +293,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
           name === "portal_stage_draft_edit_v1" ||
           name === "portal_stage_draft_create_v1" ||
           name === "portal_stage_review_comments_list_v1" ||
+          name === "portal_stage_review_friends_list_v1" ||
           name === "portal_stage_draft_list_v1";
         const statement = rowsResult
           ? "SELECT * FROM " + call
@@ -292,6 +314,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
           name === "portal_stage_draft_edit_v1" ||
           name === "portal_stage_draft_create_v1" ||
           name === "portal_stage_review_comments_list_v1" ||
+          name === "portal_stage_review_friends_list_v1" ||
           name === "portal_stage_draft_list_v1"
           ? rows
           : rows[0].value,
@@ -304,14 +327,20 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
   let browserPublished;
   let browserDeleted;
   let visitor;
+  let friendVisitor;
   let visitorTime = Date.now();
   const browserEnabled = process.env.PORTAL_RUN_STAGE_BROWSER === "1";
   const browserFiles = new URL("../apps/admin/dist/", import.meta.url);
   const server = createServer(async (req, res) => {
     try {
       const fixtureOrigin = "http://127.0.0.1:" + server.address().port;
-      if (req.url?.startsWith("/api/v1/comments/")) {
-        const reply = await visitor({
+      if (
+        req.url?.startsWith("/api/v1/comments/") ||
+        req.url === "/api/v1/friend-applications"
+      ) {
+        const isolatedSubmission =
+          req.url === "/api/v1/friend-applications" ? friendVisitor : visitor;
+        const reply = await isolatedSubmission({
           url: fixtureOrigin + req.url,
           method: req.method,
           headers: new Headers(req.headers),
@@ -414,6 +443,20 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
           "portal_local_comment_writer",
           "SELECT public.portal_local_submit_comment_v1($1,$2,$3,$4) AS accepted",
           [kind, nickname, text, at],
+        )
+      ).rows[0].accepted;
+    },
+  });
+  friendVisitor = localFriendSubmission(base, {
+    now: () => visitorTime,
+    readJson: boundedHttpJson,
+    tooLarge: HttpBodyTooLarge,
+    async insertPending({ name, url, summary, at }) {
+      return (
+        await invokeVisitorSql(
+          "portal_local_friend_writer",
+          "SELECT public.portal_local_submit_friend_v1($1,$2,$3,$4) AS accepted",
+          [name, url, summary, at],
         )
       ).rows[0].accepted;
     },
@@ -1141,7 +1184,12 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
   assert.deepEqual(
     await (await call("/interactions/policy", "GET", undefined, cookie)).json(),
     {
-      data: { comments: false, friends: false, stageCommentsOnly: true },
+      data: {
+        comments: false,
+        friends: false,
+        stageCommentsOnly: true,
+        stageFriendsReview: true,
+      },
     },
   );
   assert.equal(
@@ -1424,6 +1472,106 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
   );
   assert.deepEqual(await visibleMomentComments(), []);
 
+  const friendDraft = {
+    name: "Synthetic browser friend",
+    url: "https://portal-friend-browser.example.test/",
+    summary: "Synthetic public after approval",
+  };
+  const sendFriend = (data = friendDraft, other = {}) =>
+    fetch(base + "/api/v1/friend-applications", {
+      method: "POST",
+      headers: { origin: base, "content-type": "application/json", ...other },
+      body: JSON.stringify(data),
+    });
+  const friendReview = (id, state, headers) =>
+    call("/interactions/friends/" + id, "PUT", { state }, headers);
+  const visibleFriends = async () =>
+    (
+      await invokeVisitorSql(
+        "anon",
+        "SELECT * FROM public.portal_public_approved_friends_v1(20,0)",
+      )
+    ).rows;
+  const friendQuery = "/interactions/friends?state=pending&page=1";
+  const withFriend = gateway;
+  gateway = createStageAdminGateway(
+    { ...env, PORTAL_STAGE_FRIEND_REVIEW_ENABLED: undefined },
+    rpcTransport,
+  );
+  assert.equal((await call(friendQuery, "GET", undefined, cookie)).status, 404);
+  gateway = withFriend;
+  assert.equal((await call(friendQuery)).status, 401);
+  assert.equal(
+    (await sendFriend(friendDraft, { origin: "https://different.example" }))
+      .status,
+    403,
+  );
+  assert.equal(
+    (await sendFriend({ ...friendDraft, url: "https://other.example/" }))
+      .status,
+    400,
+  );
+  assert.equal(
+    (await sendFriend({ ...friendDraft, contact: "fixture@example.test" }))
+      .status,
+    400,
+  );
+  await assert.rejects(
+    invokeVisitorSql(
+      "portal_local_friend_writer",
+      "UPDATE portal_migration_v1.friend_applications SET state='approved'",
+    ),
+    { code: "42501" },
+  );
+  const apply = await sendFriend();
+  assert.equal(apply.status, 201, await apply.clone().text());
+  assert.deepEqual(await apply.json(), { data: { state: "pending" } });
+  assert.equal((await sendFriend()).status, 409);
+  assert.deepEqual(await visibleFriends(), []);
+  const claimed = await call(friendQuery, "GET", undefined, cookie);
+  assert.equal(claimed.status, 200, await claimed.clone().text());
+  const [pendingFriend] = (await claimed.json()).data;
+  assert.deepEqual(pendingFriend, {
+    ...friendDraft,
+    state: "pending",
+    id: 7620001,
+  });
+  assert.equal((await friendReview(7620001, "approved", cookie)).status, 403);
+  assert.equal((await friendReview(7620001, "hidden", authorized)).status, 409);
+  for (const id of ["canary", "other"])
+    assert.equal(
+      (
+        await sendFriend({
+          ...friendDraft,
+          url: "https://portal-friend-" + id + ".example.test/",
+        })
+      ).status,
+      201,
+    );
+  assert.equal(
+    (
+      await sendFriend({
+        ...friendDraft,
+        url: "https://portal-friend-limit.example.test/",
+      })
+    ).status,
+    429,
+  );
+  assert.equal(
+    (await friendReview(7620002, "approved", authorized)).status,
+    204,
+  );
+  assert.equal(
+    (await friendReview(7620002, "approved", authorized)).status,
+    204,
+  );
+  assert.deepEqual(
+    (await visibleFriends()).map((row) => row.url),
+    ["https://portal-friend-canary.example.test/"],
+  );
+  assert.equal((await friendReview(7620002, "hidden", authorized)).status, 204);
+  assert.deepEqual(await visibleFriends(), []);
+
   assert.equal(
     (await call("/logout", "POST", undefined, authorized)).status,
     204,
@@ -1524,6 +1672,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
       (await visibleMomentComments()).map((x) => x.id),
       ["7610101"],
     );
+    assert.deepEqual(await visibleFriends(), [friendDraft]);
     const saved = await pg.query(
       "SELECT revision::int AS revision, markdown, (deleted_at IS NOT NULL) AS deleted FROM " +
         n +

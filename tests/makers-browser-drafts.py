@@ -92,7 +92,7 @@ def main():
         review = page.get_by_role("region", name="访客互动审核")
         row = review.get_by_role("listitem").filter(has_text="Synthetic browser approval")
         expect(row).to_have_count(1)
-        expect(review.get_by_role("button", name="友链审核")).to_have_count(0)
+        expect(review.get_by_role("button", name="友链审核")).to_be_visible()
         expect(row.get_by_role("button", name="删除", exact=True)).to_have_count(0)
         with page.expect_response(lambda response: response.request.method=="PUT" and response.url.endswith("/comments/7610101")) as approval:
             row.get_by_role("button", name="通过", exact=True).click()
@@ -101,11 +101,22 @@ def main():
         review.get_by_label("状态").select_option("approved")
         expect(row).to_have_count(1)
         expect(row.get_by_role("button", name="管理员回复")).to_have_count(0)
+        review.get_by_role("button", name="友链审核").click()
+        review.get_by_label("状态").select_option("pending")
+        link = review.get_by_role("listitem").filter(has_text="portal-friend-browser.example.test")
+        expect(link).to_have_count(1)
+        expect(link.get_by_role("button", name="删除", exact=True)).to_have_count(0)
+        with page.expect_response(lambda response: response.request.method=="PUT" and response.url.endswith("/friends/7620001")) as approved_friend:
+            link.get_by_role("button", name="通过", exact=True).click()
+        assert approved_friend.value.status == 204
+        expect(link).to_have_count(0)
+        review.get_by_label("状态").select_option("approved")
+        expect(link).to_have_count(1)
         page.get_by_role("button", name="退出登录").click()
         expect(page.get_by_role("button", name="登录", exact=True)).to_be_visible()
         context.close()
         browser.close()
-    print("原 React 管理端：翻页、新建、刷新读回、编辑、确认发布、软删除、下架、历史恢复、匿名提交待审后批准通过")
+    print("原 React 管理端：翻页、新建、刷新读回、编辑、确认发布、软删除、下架、历史恢复、匿名评论和友链申请待审后批准通过")
 
 
 if __name__ == "__main__":
