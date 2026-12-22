@@ -1,3 +1,4 @@
+import { boundedHttpJson, HttpBodyTooLarge } from "./bounded-http-json.ts";
 import { createWebSessionGate, WebSessionError } from "./web-session.ts";
 import type { WebSessionOptions } from "./web-session.ts";
 
@@ -56,27 +57,8 @@ async function revisionOf(request: Request): Promise<number> {
     (!/^\d+$/.test(declared) || Number(declared) > maxBody)
   )
     throw new InvalidPublishBody(413, "发布请求体过大或长度不正确");
-  if (!request.body) throw new InvalidPublishBody(400, "缺少发布修订号");
-
-  const reader = request.body.getReader();
-  const bytes = new Uint8Array(maxBody);
-  let length = 0;
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (length + value.byteLength > maxBody) {
-        void reader.cancel().catch(() => {});
-        throw new InvalidPublishBody(413, "发布请求体过大");
-      }
-      bytes.set(value, length);
-      length += value.byteLength;
-    }
-    const item: unknown = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(
-        bytes.subarray(0, length),
-      ),
-    );
+    const item = await boundedHttpJson(request, maxBody);
     if (
       !item ||
       typeof item !== "object" ||
@@ -85,15 +67,14 @@ async function revisionOf(request: Request): Promise<number> {
       typeof item.revision !== "number" ||
       !Number.isSafeInteger(item.revision) ||
       item.revision < 1
-    ) {
-      throw new InvalidPublishBody(400, "只允许提交正整数修订号");
-    }
+    )
+      throw new InvalidPublishBody(400, "只能提交当前修订号");
     return item.revision;
   } catch (error) {
     if (error instanceof InvalidPublishBody) throw error;
-    throw new InvalidPublishBody(400, "发布请求不是有效的 JSON");
-  } finally {
-    reader.releaseLock();
+    if (error instanceof HttpBodyTooLarge)
+      throw new InvalidPublishBody(413, "发布请求过大");
+    throw new InvalidPublishBody(400, "发布请求须为有效的 JSON");
   }
 }
 

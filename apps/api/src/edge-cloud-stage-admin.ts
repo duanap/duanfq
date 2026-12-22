@@ -1,3 +1,4 @@
+import { boundedHttpJson } from "./bounded-http-json.ts";
 import {
   passwordValid,
   sessionToken,
@@ -50,24 +51,8 @@ const hidden = () => failure(404, "路由不存在");
 const offline = () => failure(503, "隔离验收服务暂不可用");
 
 async function credentials(request: Request) {
-  const reader = request.body?.getReader();
-  if (!reader) return null;
-  const bytes = new Uint8Array(maxBody);
-  let size = 0;
   try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (size + value.byteLength > bytes.length) {
-        void reader.cancel().catch(() => {});
-        return null;
-      }
-      bytes.set(value, size);
-      size += value.byteLength;
-    }
-    const value: unknown = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, size)),
-    );
+    const value = await boundedHttpJson(request, maxBody);
     if (
       !value ||
       typeof value !== "object" ||
@@ -82,8 +67,6 @@ async function credentials(request: Request) {
     return { username: value.username, password: value.password };
   } catch {
     return null;
-  } finally {
-    reader.releaseLock();
   }
 }
 

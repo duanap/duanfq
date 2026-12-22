@@ -20,7 +20,7 @@ function submit(password) {
 test("Makers native Node 20: compiled route signs in using bound HTTPS transport; no configuration is 404", async () => {
   assert.match(process.versions.node, /^20\./);
   const artifact = await buildMakersStageAdmin();
-  assert.equal(artifact.files.length, 9);
+  assert.equal(artifact.files.length, 10);
   const load = (rel) => import(pathToFileURL(join(artifact.out, rel)).href);
   const [{ createStageAdminGateway }, { hashPassword, tokenDigest }] =
     await Promise.all([

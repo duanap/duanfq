@@ -19,6 +19,7 @@ const require = createRequire(
 const ts = require("typescript");
 const inputs = [
   "auth",
+  "bounded-http-json",
   "web-session",
   "edge-cloud-admin-publish",
   "makers-publish",

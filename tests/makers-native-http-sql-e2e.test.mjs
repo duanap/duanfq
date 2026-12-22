@@ -169,16 +169,14 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     try {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
-      const body = chunks.length
-        ? Buffer.concat(chunks).toString("utf8")
-        : undefined;
-      const got = await gateway(
-        new Request("http://makers-internal.invalid" + req.url, {
-          method: req.method,
-          headers: req.headers,
-          body,
-        }),
-      );
+      const body = chunks.length ? Buffer.concat(chunks) : undefined;
+      // Cloud Functions does not provide getReader() on its original body.
+      const got = await gateway({
+        url: "http://makers-internal.invalid" + req.url,
+        method: req.method,
+        headers: new Headers(req.headers),
+        body,
+      });
       res.writeHead(got.status, Object.fromEntries(got.headers));
       res.end(Buffer.from(await got.arrayBuffer()));
     } catch {

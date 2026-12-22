@@ -39,3 +39,9 @@
 首次真实登录的标准 JSON 请求返回 400，未签发会话，专用库事后仍为 2 个草稿、0 发布、0 会话。未保留登录明文或签名，不把 HTTP 401 / 本机发布结果解释为云发布；尚无真实公开导出，未开始从云内容构建 Astro。
 
 补充防御性兼容：在验证来源后只映射可信 URL，不使用平台 Request 对象当 Node RequestInit 重建、抽取或复制其正文。原始 body 流、请求头和全部身份/CSRF 检查保持不变；新增无 Node duplex 属性的请求形态和正文上限用例。该兼容修复仅本机通过，尚不能声称解释了该次云端 400 或恢复了云登录。继续云验收需要独立可用的 Preview 容量，不能无说明挤掉已有诊断/后台记录。
+
+## Makers 请求正文不保证是 Web Stream
+
+临时隔离 Preview [隔离资源标识已省略] 的受控测试确认：短期签名网关正常（404/404/401），合成 POST 的 Content-Type、体积和外部 Origin 均正常；原始 request.body 存在，但没有 WHATWG getReader。原登录按 Web Stream 唯一路径读取，在云端返回 502。只读探针未回显正文、变量或凭据。
+
+登录与发布统一走 bounded-http-json：识别原始字符串/Buffer/ArrayBuffer、Web Stream 或 Node 异步流。无法直接识别时，只有经过声明长度与身份编码检查的有限请求才调用运行时原始 arrayBuffer；实际长度再次校验，不用 json() 绕过字节上限。畸形输入不签发会话；限额和 CSRF 不改。锁定 Node22 API 41/41、Node20 含不带 getReader 的真实本机 HTTP + PostgreSQL 双发布 4/4。下一次云复验只在原已批准的临时项目，不改现有前后台或正式站。
