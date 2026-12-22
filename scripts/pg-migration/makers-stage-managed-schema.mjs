@@ -15,6 +15,11 @@ function budget(sql) {
   return sql;
 }
 
+export function makersManagedStageQueueSql() {
+  return budget(scoped(clean(read("./makers-stage-queue-v1.sql")))
+    .replaceAll("portal_migration_v1.stage_publication_queue","public.portal_stage_publication_queue"));
+}
+
 export function makersManagedNewDraftTransitionSql() {
   return budget(scoped(clean(read("./makers-stage-new-draft-transition-v1.sql"))));
 }

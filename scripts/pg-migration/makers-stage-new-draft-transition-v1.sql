@@ -44,6 +44,9 @@ BEGIN
     RETURN public.portal_publish_document_v1(p_id,p_expected_revision,p_actor,p_now);
   END IF;
 
+  IF pg_catalog.to_regprocedure('public.portal_stage_queue_cancel_for_content_v1(bigint,bigint,bigint)') IS NOT NULL THEN
+    PERFORM public.portal_stage_queue_cancel_for_content_v1(p_id,p_actor,p_now);
+  END IF;
   DELETE FROM portal_migration_v1.published WHERE document_id=p_id;
   was_public:=FOUND;
   IF was_public THEN
