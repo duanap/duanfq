@@ -9,6 +9,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -109,10 +110,19 @@ test(
     assert.equal(process.env.PORTAL_IMG_FIXTURE_ORIGIN, fixtureHost);
     const loopback = new URL(process.env.PORTAL_IMG_FIXTURE_CONNECT);
     assert.match(loopback.href, /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/$/);
-    const input = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",
-      "base64",
-    );
+    const sharp = createRequire(
+      new URL("../apps/api/package.json", import.meta.url),
+    )("sharp");
+    const input = await sharp({
+      create: {
+        width: 1,
+        height: 1,
+        channels: 4,
+        background: { r: 87, g: 151, b: 113, alpha: 1 },
+      },
+    })
+      .png()
+      .toBuffer();
     const clean = await sanitizeImage(input, "image/png");
     assert.deepEqual([clean.width, clean.height], [1, 1]);
     const bytes = clean.data;
