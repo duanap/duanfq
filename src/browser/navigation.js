@@ -1,5 +1,5 @@
 import { hasManagedSite, managedSite, siteTitle } from '../lib/published-site';
-import { liveInteractions } from '../lib/live-mode';
+import { liveComments, liveInteractions } from '../lib/live-mode';
 import { attachFriendApplication, bindLiveInteractions, showLiveDiscussion, toggleLiveReaction } from './live-interactions';
 import { $, all } from './dom';
 import { icon } from '../lib/icons';
@@ -185,7 +185,7 @@ document.addEventListener('click',e=>{
  const key=heartKey(v)
  save(key,get(key)!=='true');target.parentElement.innerHTML=love(v)
  }
- if(cmd==='reply'){if(liveInteractions){showLiveDiscussion(view,v,target);return}const area=$('#reply-'+v);area.hidden=!area.hidden;if(!area.hidden)area.querySelector('input').focus()}
+ if(cmd==='reply'){if(liveComments){showLiveDiscussion(view,v,target);return}const area=$('#reply-'+v);area.hidden=!area.hidden;if(!area.hidden)area.querySelector('input').focus()}
  if(cmd==='zoom')zoom(moments.find(a=>a.id===v).photos,+w)
  if(cmd==='prevPhoto'||cmd==='nextPhoto')zoom(album,photoIndex+(cmd==='nextPhoto'?1:-1))
  if(cmd==='top')window.scrollTo(0,0)

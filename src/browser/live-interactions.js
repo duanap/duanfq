@@ -1,4 +1,4 @@
-import { liveInteractions } from '../lib/live-mode';
+import { liveComments, liveInteractions, readOnlyComments } from '../lib/live-mode';
 import { icon } from '../lib/icons';
 
 const state = new WeakMap();
@@ -6,7 +6,7 @@ const momentEndpoint = (mode, id) => '/api/v1/' + mode + '/moment/' + encodeURIC
 const commentEndpoint = (kind,id) => '/api/v1/comments/' + kind + '/' + encodeURIComponent(id);
 const validId = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const api = async (path, options={}) => {
-  const response=await fetch(path,{...options,credentials:'same-origin',headers:{Accept:'application/json',...options.headers}});
+  const response=await fetch(path,{...options,credentials:options.credentials??'same-origin',headers:{Accept:'application/json',...options.headers}});
   const data=await response.json().catch(()=>null);
   if(!response.ok||!data)throw new Error(data?.error?.message||'暂时无法连接互动服务');
   return data;
@@ -66,8 +66,9 @@ function commentsArea(kind,id,momentButton){
   const contact=input(form,'联系方式（可选，仅管理员可见）',{name:'contact',maxlength:'128'});
   const send=node('button','发送','pill');
   send.type='submit';form.append(send);
-  area.append(list,hint,form);
-  let next=1,canComment=false,triggerParent=null;
+  area.append(list,hint);
+  if(!readOnlyComments)area.append(form);
+  let next=1,canComment=false,triggerParent=null,loading=false;
   const loadMore=node('button','查看更多','pill');
   loadMore.type='button';loadMore.hidden=true;area.append(loadMore);
   const cancelReply=node('button','取消回复','pill');
@@ -90,26 +91,36 @@ function commentsArea(kind,id,momentButton){
     return line;
   }
   async function read(reset){
+    if(loading)return;
+    loading=true;loadMore.disabled=true;
+    if(reset&&readOnlyComments)hint.textContent='正在读取已审核评论…';
     try {
       const page=reset?1:next;
-      const result=await api(endpoint+'?page='+page);
-      canComment=result.canComment;
+      const result=await api(endpoint+'?page='+page,readOnlyComments?{credentials:'omit'}:{});
+      if(!Array.isArray(result.data)||typeof result.canComment!=='boolean'||typeof result.pagination?.hasMore!=='boolean')
+        throw new Error('评论数据格式不正确。');
+      canComment=!readOnlyComments&&result.canComment;
       if(reset){list.replaceChildren();replyTo(null);}
       for(const item of result.data)list.append(renderComment(item));
       next=page+1;
       loadMore.hidden=!result.pagination.hasMore;
       form.hidden=!canComment;
-      if(!result.data.length&&reset)hint.textContent=canComment?'还没有已审核评论。':'评论已关闭。';
+      if(readOnlyComments)
+        hint.textContent=!result.data.length&&reset?'还没有已审核评论。当前仅供阅读。':'当前仅供阅读。';
+      else if(!result.data.length&&reset)hint.textContent=canComment?'还没有已审核评论。':'评论已关闭。';
       else if(reset)hint.textContent=canComment?'':'评论已关闭。';
       if(momentButton){
         const count=momentButton.querySelector('span');
         if(count)count.textContent=String(list.children.length)+(loadMore.hidden?'':'+');
       }
-    } catch(error){hint.textContent=error.message;form.hidden=true;}
+    } catch(error){
+      hint.textContent=readOnlyComments?'暂时无法读取评论。':error.message;
+      if(reset){canComment=false;form.hidden=true;}
+    } finally {loading=false;loadMore.disabled=false;}
   }
   loadMore.addEventListener('click',()=>{void read(false);});
   form.addEventListener('submit',async event=>{
-    event.preventDefault();if(send.disabled||!canComment)return;
+    event.preventDefault();if(readOnlyComments||send.disabled||!canComment)return;
     send.disabled=true;
     try {
       await api(endpoint,json({nickname:nickname.value.trim(),text:text.value.trim(),contact:contact.value.trim(),...(triggerParent?{parent:triggerParent}:{})}));
@@ -122,12 +133,14 @@ function commentsArea(kind,id,momentButton){
 }
 
 export function bindLiveInteractions(root, route){
-  if(!liveInteractions||!root)return;
-  for(const button of root.querySelectorAll('button[data-action^="love:"]')){
-    const id=button.dataset.action.split(':')[1];
-    if(validId.test(id))void loadReaction(button,id);
+  if(!root||!liveComments)return;
+  if(liveInteractions){
+    for(const button of root.querySelectorAll('button[data-action^="love:"]')){
+      const id=button.dataset.action.split(':')[1];
+      if(validId.test(id))void loadReaction(button,id);
+    }
+    if(route==='links'){const section=root.querySelector('[data-live-friends]');if(section)void loadFriends(section);}
   }
-  if(route==='links'){const section=root.querySelector('[data-live-friends]');if(section)void loadFriends(section);}
   if(route.startsWith('blog/')){
     const id=route.split('/')[1],paper=root.querySelector('.paper');
     if(validId.test(id)&&paper){

@@ -142,6 +142,11 @@ function utc(value) {
 export function readBuildSnapshots(env) {
   const mode = env.PORTAL_BUILD_MODE ?? "development";
   if (!modes.has(mode)) fail("不支持的构建模式");
+  if (
+    env.PUBLIC_PORTAL_READ_ONLY_COMMENTS === "1" &&
+    (mode !== "preview" || env.PUBLIC_PORTAL_INTERACTIONS === "1")
+  )
+    fail("独立只读评论只允许在严格预览启用，且不能同时启用实际互动");
   const anyIndependent = Object.values(inputs).some(
     ([name]) => env[name] !== undefined,
   );
