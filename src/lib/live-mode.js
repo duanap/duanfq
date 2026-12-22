@@ -4,3 +4,5 @@ export const liveInteractions =
 export const readOnlyComments =
   import.meta.env.PUBLIC_PORTAL_READ_ONLY_COMMENTS === "1";
 export const liveComments = liveInteractions || readOnlyComments;
+export const readOnlyFriends =
+  import.meta.env.PUBLIC_PORTAL_READ_ONLY_FRIENDS === "1";

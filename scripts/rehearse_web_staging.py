@@ -283,7 +283,7 @@ def validate_output(site, synthetic_public, content):
 
 
 def build(_database, out, *, node, mode, release_id, source_commit, live,
-          include_media, imgbed_origin, released=None, read_only_comments=False):
+          include_media, imgbed_origin, released=None, read_only_comments=False, read_only_friends=False):
     if mode != "preview" or live or imgbed_origin or not include_media:
         raise PublishError("本工具仅允许合成静态预览")
     env = {k: v for k, v in os.environ.items() if k.upper() in CLEAN_ENV}
@@ -312,6 +312,8 @@ def build(_database, out, *, node, mode, release_id, source_commit, live,
         env.update(PORTAL_BUILD_MODE="preview", PORTAL_RELEASE_MANIFEST=str(marker))
         if read_only_comments:
             env["PUBLIC_PORTAL_READ_ONLY_COMMENTS"] = "1"
+        if read_only_friends:
+            env["PUBLIC_PORTAL_READ_ONLY_FRIENDS"] = "1"
         media = collect_media_references(inputs, public_root=tree / "public")
         astro = ROOT / "node_modules/astro"
         bin_path = json.loads((astro / "package.json").read_text(encoding="utf-8"))["bin"]["astro"]
@@ -327,6 +329,7 @@ def main():
     cli.add_argument("--release-id", required=True)
     cli.add_argument("--published-projection", type=Path)
     cli.add_argument("--read-only-comments", action="store_true", help="仅在真实合成投影预览里加载同源只读评论")
+    cli.add_argument("--read-only-friends", action="store_true", help="仅在合成预览里加载同源已审核友链")
     cli.add_argument("--projection-state", choices=PROJECTION_STATES, default="both")
     args = cli.parse_args()
     if not args.node.is_absolute() or not args.node.is_file():
@@ -336,8 +339,8 @@ def main():
     source_label = "postgres-published-synthetic" if args.published_projection else "baseline-synthetic"
     if not args.release_id.startswith(source_label + "-"):
         cli.error("release-id 须以 " + source_label + "- 开头")
-    if args.read_only_comments and not args.published_projection:
-        cli.error("只读评论验收必须提供实际 PostgreSQL 公开投影")
+    if (args.read_only_comments or args.read_only_friends) and not args.published_projection:
+        cli.error("只读互动验收必须提供实际 PostgreSQL 公开投影")
     if args.projection_state != "both" and not args.published_projection:
         cli.error("必须提供实际 PostgreSQL 公开投影，不能从 Demo 构建撤回状态")
     released = (
@@ -347,7 +350,8 @@ def main():
     item = parent / args.release_id
     receipt = record(None, item, mode="preview", release_id=args.release_id,
                      node=str(args.node), builder=partial(
-                         build, released=released, read_only_comments=args.read_only_comments))
+                         build, released=released, read_only_comments=args.read_only_comments,
+                         read_only_friends=args.read_only_friends))
     print(json.dumps({"fileCount": len(receipt["files"]), "deploymentId": None,
                       "site": str(item / "site"), "previewOnly": True,
                       "inputKind": source_label, "projectionState":

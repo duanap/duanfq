@@ -1,5 +1,10 @@
 import { hasManagedSite, managedSite } from "./published-site";
-import { liveComments, liveInteractions, readOnlyComments } from "./live-mode";
+import {
+  liveComments,
+  liveInteractions,
+  readOnlyComments,
+  readOnlyFriends,
+} from "./live-mode";
 import { icon } from "./icons";
 import { safeMarkdown } from "./published-blog";
 import { workAnchor, workRelease } from "./published-works";
@@ -402,12 +407,24 @@ export function makeView({
   }
   function links() {
     const index = Number(q.get("group") || 0);
+    const categories =
+      readOnlyFriends && !groups.some(([label]) => label === "友链")
+        ? [...groups, ["友链", []]]
+        : groups;
     return (
       '<h1 class="linkTitle">' +
       icon("compass") +
       " 好站</h1>" +
-      `<div class="lineTabs groups">${join(groups, ([label], i) => link(url("links", { group: i }), label, index === i ? "current" : ""))}</div>
- ${join(groups, ([label, rows], i) => `<section class="linkGroup" id="group${i}"${liveInteractions && label === "友链" ? " data-live-friends" : ""}><h2>${label}　${rows.length}</h2>${rows.length ? '<div class="resources">' + join(rows, siteCard) + "</div>" : wrap("暂未收录友链。" + btn("friend", "交换友链", "pill"), "emptyFriend")}</section>`)}${btn("friend", "交换友链", "pill swap")}`
+      `<div class="lineTabs groups">${join(categories, ([label], i) => link(url("links", { group: i }), label, index === i ? "current" : ""))}</div>
+ ${join(categories, ([label, rows], i) => {
+   const onlyApproved = readOnlyFriends && label === "友链";
+   const items = onlyApproved ? [] : rows;
+   const empty = onlyApproved
+     ? "正在读取已审核友链…"
+     : "暂未收录友链。" +
+       (readOnlyFriends ? "" : btn("friend", "交换友链", "pill"));
+   return `<section class="linkGroup" id="group${i}"${(liveInteractions || readOnlyFriends) && label === "友链" ? " data-live-friends" : ""}><h2>${label}　${items.length}</h2>${items.length ? '<div class="resources">' + join(items, siteCard) + "</div>" : wrap(empty, "emptyFriend")}</section>`;
+ })}${readOnlyFriends ? "" : btn("friend", "交换友链", "pill swap")}`
     );
   }
   function about() {

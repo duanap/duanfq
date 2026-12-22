@@ -45,6 +45,16 @@ with sync_playwright() as pw:
         expect(panel.get_by_role("status")).to_contain_text("仅供阅读")
         assert "隐藏的动态评论" not in panel.inner_text()
 
+        page.goto(origin + "/links/")
+        friends = page.locator("[data-live-friends]")
+        expect(friends.locator("a.resource")).to_have_count(20)
+        expect(friends.get_by_role("link", name="合成友链 21 公开简介 21")).to_have_attribute("href", "https://friend-21.example.test/")
+        expect(page.locator('[data-action="friend"]')).to_have_count(0)
+        friends.get_by_role("button", name="查看更多友链").click()
+        expect(friends.locator("a.resource")).to_have_count(21)
+        assert "待审不公开" not in friends.inner_text()
+        assert "non-public@example.test" not in friends.inner_text()
+
         endpoint = origin + "/api/v1/comments/post/" + post + "?page=1"
         page.route(endpoint, lambda route: route.fulfill(
             status=503, json={"error": {"message": "internal-fixture-never-display"}}))

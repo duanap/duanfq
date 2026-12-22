@@ -98,19 +98,56 @@ test("开发默认仍兼容，无意生产构建不会使用作者回退/逐项�
 test("只读评论仅可与严格预览清单一起启用，不能与可写互动混用", (t) => {
   const preview = fixture(t, "preview");
   const enabled = { PUBLIC_PORTAL_READ_ONLY_COMMENTS: "1" };
-  assert.equal(readBuildSnapshots({ ...preview.env, ...enabled }).mode, "preview");
+  assert.equal(
+    readBuildSnapshots({ ...preview.env, ...enabled }).mode,
+    "preview",
+  );
   for (const mode of ["demo", "development", "production"]) {
     assert.throws(
       () => readBuildSnapshots({ PORTAL_BUILD_MODE: mode, ...enabled }),
       /只读评论只允许在严格预览启用/,
     );
   }
-  assert.throws(() => readBuildSnapshots({
-    ...preview.env, ...enabled, PUBLIC_PORTAL_INTERACTIONS: "1",
-  }), /不能同时启用实际互动/);
-  assert.throws(() => readBuildSnapshots({
-    PORTAL_BUILD_MODE: "preview", ...enabled,
-  }), /清单/);
+  assert.throws(
+    () =>
+      readBuildSnapshots({
+        ...preview.env,
+        ...enabled,
+        PUBLIC_PORTAL_INTERACTIONS: "1",
+      }),
+    /不能同时启用实际互动/,
+  );
+  assert.throws(
+    () =>
+      readBuildSnapshots({
+        PORTAL_BUILD_MODE: "preview",
+        ...enabled,
+      }),
+    /清单/,
+  );
+});
+
+test("只读友链仅能在明确的严格预览清单开启", (t) => {
+  const preview = fixture(t, "preview");
+  const enabled = { PUBLIC_PORTAL_READ_ONLY_FRIENDS: "1" };
+  assert.equal(
+    readBuildSnapshots({ ...preview.env, ...enabled }).mode,
+    "preview",
+  );
+  assert.throws(
+    () =>
+      readBuildSnapshots({
+        ...preview.env,
+        ...enabled,
+        PUBLIC_PORTAL_INTERACTIONS: "1",
+      }),
+    /不能同时启用实际互动/,
+  );
+  for (const mode of ["demo", "development", "production"])
+    assert.throws(
+      () => readBuildSnapshots({ PORTAL_BUILD_MODE: mode, ...enabled }),
+      /只读友链只允许在严格预览启用/,
+    );
 });
 
 test("同一个有效清单解析四类；缺块、摘要、清单结构和版本不一致失败", (t) => {

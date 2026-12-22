@@ -1,4 +1,4 @@
-import { liveComments, liveInteractions, readOnlyComments } from '../lib/live-mode';
+import { liveComments, liveInteractions, readOnlyComments, readOnlyFriends } from '../lib/live-mode';
 import { icon } from '../lib/icons';
 
 const state = new WeakMap();
@@ -133,15 +133,18 @@ function commentsArea(kind,id,momentButton){
 }
 
 export function bindLiveInteractions(root, route){
-  if(!root||!liveComments)return;
+  if(!root)return;
   if(liveInteractions){
     for(const button of root.querySelectorAll('button[data-action^="love:"]')){
       const id=button.dataset.action.split(':')[1];
       if(validId.test(id))void loadReaction(button,id);
     }
-    if(route==='links'){const section=root.querySelector('[data-live-friends]');if(section)void loadFriends(section);}
   }
-  if(route.startsWith('blog/')){
+  if((liveInteractions||readOnlyFriends)&&route==='links'){
+    const section=root.querySelector('[data-live-friends]');
+    if(section)void loadFriends(section);
+  }
+  if(liveComments&&route.startsWith('blog/')){
     const id=route.split('/')[1],paper=root.querySelector('.paper');
     if(validId.test(id)&&paper){
       const section=node('section','','live-blog-comments');
@@ -203,8 +206,11 @@ async function loadFriends(section){
   const request=async ()=>{
     control.disabled=true;
     try {
-      const result=await api('/api/v1/friends?page='+page);
+      const result=await api('/api/v1/friends?page='+page,readOnlyFriends?{credentials:'omit'}:{});
       if(!section.isConnected)return;
+      if(!Array.isArray(result.data)||typeof result.pagination?.hasMore!=='boolean')
+        throw new Error('无效友链数据');
+      if(readOnlyFriends&&fallback)fallback.textContent='暂未收录已审核友链。';
       for(const item of result.data){
         let link;
         try{link=new URL(item.url);}catch{continue;}
@@ -220,11 +226,12 @@ async function loadFriends(section){
       }
       if(displayed&&!existing&&!render.isConnected){fallback?.remove();heading.after(render);}
       if(displayed){heading.textContent='友链 · '+(count+displayed)+(result.pagination.hasMore?'+':'');}
-      if(result.pagination.hasMore&&!control.isConnected)render.after(control);
+      if(result.pagination.hasMore&&!control.isConnected)(render.isConnected?render:heading).after(control);
       else if(!result.pagination.hasMore)control.remove();
       page++;
     }catch{
-      // 后端离线时保留已经静态发布的友链及原生成名片功能。
+      if(readOnlyFriends&&fallback?.isConnected)fallback.textContent='暂时无法读取已审核友链。';
+      // 完整模式后端离线时保留已有静态友链及名片生成。
     }finally{control.disabled=false;}
   };
   control.type='button';control.addEventListener('click',()=>{void request();});

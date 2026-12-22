@@ -1,5 +1,7 @@
 import { createMakersPublicCommentsEntry } from "./makers-public-comments.ts";
 import type { AnonymousMakersCommentsReader } from "./makers-public-comments.ts";
+import { createMakersPublicFriendsEntry } from "./makers-public-friends.ts";
+import type { AnonymousMakersFriendsReader } from "./makers-public-friends.ts";
 import { makeEdgePublicContent } from "./edge-public-content.ts";
 import { makersPublicContent } from "./makers-public-content.ts";
 import type { MakersPublicClient } from "./makers-public-content.ts";
@@ -45,10 +47,16 @@ function readBinding(env: EdgeContext["env"]) {
 export function createCloudPublicEntry(
   getClient: GetClient,
   requestId: () => string = () => crypto.randomUUID(),
-  options?: { readonly anonymousComments?: AnonymousMakersCommentsReader },
+  options?: {
+    readonly anonymousComments?: AnonymousMakersCommentsReader;
+    readonly anonymousFriends?: AnonymousMakersFriendsReader;
+  },
 ) {
   const comments = options?.anonymousComments
     ? createMakersPublicCommentsEntry(options.anonymousComments, requestId)
+    : undefined;
+  const friends = options?.anonymousFriends
+    ? createMakersPublicFriendsEntry(options.anonymousFriends, requestId)
     : undefined;
   function unavailable() {
     return Response.json(
@@ -66,8 +74,16 @@ export function createCloudPublicEntry(
 
   return async ({ request, env }: EdgeContext): Promise<Response> => {
     const path = new URL(request.url).pathname;
-    if (path === "/api/v1/comments" || path.startsWith("/api/v1/comments/")) {
-      if (comments) return comments(request);
+    const commentRoute =
+      path === "/api/v1/comments" || path.startsWith("/api/v1/comments/");
+    const friendRoute =
+      path === "/api/v1/friends" ||
+      path.startsWith("/api/v1/friends/") ||
+      path === "/api/v1/friend-applications" ||
+      path.startsWith("/api/v1/friend-applications/");
+    if (commentRoute || friendRoute) {
+      if (commentRoute && comments) return comments(request);
+      if (friendRoute && friends) return friends(request);
       return Response.json(
         { error: { code: 404, message: "路径不存在", requestId: requestId() } },
         {

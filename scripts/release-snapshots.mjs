@@ -147,6 +147,11 @@ export function readBuildSnapshots(env) {
     (mode !== "preview" || env.PUBLIC_PORTAL_INTERACTIONS === "1")
   )
     fail("独立只读评论只允许在严格预览启用，且不能同时启用实际互动");
+  if (
+    env.PUBLIC_PORTAL_READ_ONLY_FRIENDS === "1" &&
+    (mode !== "preview" || env.PUBLIC_PORTAL_INTERACTIONS === "1")
+  )
+    fail("独立只读友链只允许在严格预览启用，且不能同时启用实际互动");
   const anyIndependent = Object.values(inputs).some(
     ([name]) => env[name] !== undefined,
   );
