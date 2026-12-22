@@ -359,7 +359,7 @@ test(
 
     const observed = () =>
       runSql(
-        "anon",
+        "service_role",
         "SELECT * FROM public.portal_public_content_read_v1('post',NULL,10,0) UNION ALL SELECT * FROM public.portal_public_content_read_v1('moment',NULL,10,0)",
       ).then((data) => data.rows);
     assert.deepEqual(await observed(), []);
