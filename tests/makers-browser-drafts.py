@@ -94,7 +94,7 @@ def main():
         expect(row).to_have_count(1)
         expect(review.get_by_role("button", name="友链审核")).to_have_count(0)
         expect(row.get_by_role("button", name="删除", exact=True)).to_have_count(0)
-        with page.expect_response(lambda response: response.request.method=="PUT" and response.url.endswith("/comments/7610012")) as approval:
+        with page.expect_response(lambda response: response.request.method=="PUT" and response.url.endswith("/comments/7610101")) as approval:
             row.get_by_role("button", name="通过", exact=True).click()
         assert approval.value.status == 204
         expect(row).to_have_count(0)
@@ -105,7 +105,7 @@ def main():
         expect(page.get_by_role("button", name="登录", exact=True)).to_be_visible()
         context.close()
         browser.close()
-    print("原 React 管理端：翻页、新建、刷新读回、编辑、确认发布、软删除、下架、历史恢复、隔离评论审批通过")
+    print("原 React 管理端：翻页、新建、刷新读回、编辑、确认发布、软删除、下架、历史恢复、匿名提交待审后批准通过")
 
 
 if __name__ == "__main__":

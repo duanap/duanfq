@@ -29,7 +29,7 @@ export const stageCommentReviewRpc = "portal_stage_review_comment_v1";
 const reviewBase = "/api/v1/admin/interactions";
 const reviewComments = reviewBase + "/comments";
 const reviewAction =
-  /^\/api\/v1\/admin\/interactions\/comments\/(76100(?:0[1-9]|1[0-9]|20))$/;
+  /^\/api\/v1\/admin\/interactions\/comments\/(7610[01](?:0[1-9]|1[0-9]|20))$/;
 const reviewStates = ["pending", "approved", "rejected", "hidden"];
 const createdDraftSlug = /^portal-stage-post-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const draftTitle = /^Synthetic [ -~]{1,118}$/;
@@ -701,7 +701,7 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
         const pageText = filters.get("page") ?? "1";
         if (
           !reviewStates.includes(state) ||
-          !/^[1-3]$/.test(pageText) ||
+          !/^[1-5]$/.test(pageText) ||
           url.search.length > 64 ||
           [...filters.keys()].some(
             (key) =>

@@ -20,7 +20,7 @@ WITH (security_barrier=true, security_invoker=true) AS
 SELECT c.id,c.document_id,c.nickname,c.text,c.state,c.pinned,c.created_at,p.kind,p.slug
 FROM portal_migration_v1.comments c
 JOIN portal_migration_v1.published p ON p.document_id=c.document_id
-WHERE c.id BETWEEN 7610001 AND 7610020
+WHERE (c.id BETWEEN 7610001 AND 7610020 OR c.id BETWEEN 7610101 AND 7610120)
   AND ((p.document_id=7600011 AND p.kind='post' AND p.slug='portal-stage-blog-first')
     OR (p.document_id=7600012 AND p.kind='moment' AND p.slug='portal-stage-moment-first'))
   AND c.nickname COLLATE "C" ~ '^Synthetic [ -~]{1,30}$'
@@ -37,7 +37,7 @@ BEGIN
   IF p_actor IS DISTINCT FROM 7600001 OR p_state IS NULL
     OR p_state NOT IN ('pending','approved','rejected','hidden')
     OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 11
-    OR p_offset IS NULL OR p_offset NOT BETWEEN 0 AND 20 THEN
+    OR p_offset IS NULL OR p_offset NOT BETWEEN 0 AND 40 THEN
     RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='invalid list arguments';
   END IF;
   RETURN QUERY SELECT r.id::text,r.nickname,r.text,r.state,r.pinned::integer,r.kind,r.slug
@@ -53,7 +53,7 @@ LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog
 AS $rpc$
 DECLARE old_state text; old_pinned bigint;
 BEGIN
-  IF p_actor IS DISTINCT FROM 7600001 OR p_id IS NULL OR p_id NOT BETWEEN 7610001 AND 7610020 THEN
+  IF p_actor IS DISTINCT FROM 7600001 OR p_id IS NULL OR (p_id NOT BETWEEN 7610001 AND 7610020 AND p_id NOT BETWEEN 7610101 AND 7610120) THEN
     RAISE EXCEPTION USING ERRCODE='P7101', MESSAGE='unknown fixture';
   END IF;
   IF p_state IS NULL OR p_state NOT IN ('approved','rejected','hidden') OR p_pinned IS NULL

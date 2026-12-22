@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { buildMakersStageAdmin } from "../scripts/build-makers-stage-admin.mjs";
+import { localCommentSubmission } from "../scripts/edge-lab/local-comment-rehearsal.mjs";
 
 const stage = "https://duanfq-admin-staging-rehearsal.edgeone.run";
 const fakeDb = "https://makers-synthetic.ap-guangzhou.pg.edgeone.site";
@@ -94,7 +95,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
   const pg = await PGlite.create();
   t.after(() => pg.close());
   await pg.exec(
-    "CREATE ROLE service_role; CREATE ROLE anon; CREATE ROLE authenticated; CREATE SCHEMA " +
+    "CREATE ROLE service_role; CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE portal_local_comment_writer NOLOGIN; CREATE SCHEMA " +
       n,
   );
   await pg.exec("SET search_path TO " + n + ",pg_catalog;");
@@ -166,6 +167,15 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
       "utf8",
     ),
   );
+  await pg.exec(
+    await readFile(
+      new URL(
+        "../scripts/edge-lab/portal-local-submit-comment-v1.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
   const projection = () =>
     pg.transaction(async (sql) => {
       await sql.exec("SET LOCAL ROLE anon");
@@ -209,6 +219,9 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
   );
   const { hashPassword, tokenDigest } = await load(
     "cloud-functions/lib/stage-admin/auth.js",
+  );
+  const { boundedHttpJson, HttpBodyTooLarge } = await load(
+    "cloud-functions/lib/stage-admin/bounded-http-json.js",
   );
   const password = randomBytes(24).toString("base64url");
   const key = "sk_" + randomBytes(24).toString("base64url");
@@ -290,10 +303,24 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
   let gateway = createStageAdminGateway(env, rpcTransport);
   let browserPublished;
   let browserDeleted;
+  let visitor;
+  let visitorTime = Date.now();
   const browserEnabled = process.env.PORTAL_RUN_STAGE_BROWSER === "1";
   const browserFiles = new URL("../apps/admin/dist/", import.meta.url);
   const server = createServer(async (req, res) => {
     try {
+      const fixtureOrigin = "http://127.0.0.1:" + server.address().port;
+      if (req.url?.startsWith("/api/v1/comments/")) {
+        const reply = await visitor({
+          url: fixtureOrigin + req.url,
+          method: req.method,
+          headers: new Headers(req.headers),
+          body: req,
+        });
+        res.writeHead(reply.status, Object.fromEntries(reply.headers));
+        res.end(await reply.text());
+        return;
+      }
       if (
         browserEnabled &&
         req.method === "GET" &&
@@ -325,7 +352,6 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
       for await (const chunk of req) chunks.push(chunk);
       const body = chunks.length ? Buffer.concat(chunks) : undefined;
       const headers = new Headers(req.headers);
-      const fixtureOrigin = "http://127.0.0.1:" + server.address().port;
       // Local-only browser fixture: translate its verified loopback browser origin and
       // authenticate the isolated platform emulator; the app still enforces session + CSRF.
       if (
@@ -373,6 +399,25 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
       }),
   );
   const base = "http://127.0.0.1:" + server.address().port;
+  const invokeVisitorSql = (role, statement, args = []) =>
+    pg.transaction(async (sql) => {
+      await sql.exec("SET LOCAL ROLE " + role);
+      return sql.query(statement, args);
+    });
+  visitor = localCommentSubmission(base, {
+    now: () => visitorTime,
+    readJson: boundedHttpJson,
+    tooLarge: HttpBodyTooLarge,
+    async insertPending({ kind, nickname, text, at }) {
+      return (
+        await invokeVisitorSql(
+          "portal_local_comment_writer",
+          "SELECT public.portal_local_submit_comment_v1($1,$2,$3,$4) AS accepted",
+          [kind, nickname, text, at],
+        )
+      ).rows[0].accepted;
+    },
+  });
   const call = (path, method = "GET", body, headers = {}) =>
     fetch(base + api + path, {
       method,
@@ -1064,7 +1109,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
       "SELECT 7610000+s,7600012,'Synthetic visitor','Synthetic review '||s," +
       "'private-fixture@example.test','pending',100+s FROM generate_series(1,11) s;" +
       "INSERT INTO portal_migration_v1.comments(id,document_id,nickname,text,state,created_at) VALUES " +
-      "(7610012,7600012,'Synthetic reviewer','Synthetic browser approval','pending',500)," +
+      "(7610012,7600012,'Synthetic reviewer','Synthetic list control','pending',500)," +
       "(7610013,7600012,'Outside fixture','Must not be listed','pending',501)," +
       "(7610021,7600012,'Synthetic visitor','Outside id','pending',502);",
   );
@@ -1205,6 +1250,180 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     3,
   );
 
+  const visitorComment = {
+    nickname: "Synthetic visitor",
+    text: "Synthetic browser approval",
+  };
+  const momentComment = "/api/v1/comments/moment/portal-stage-moment-first";
+  const blogComment = "/api/v1/comments/post/portal-stage-blog-first";
+  const sendVisitor = (
+    payload = visitorComment,
+    pathname = momentComment,
+    other = {},
+  ) =>
+    fetch(base + pathname, {
+      method: "POST",
+      headers: { origin: base, "content-type": "application/json", ...other },
+      body: JSON.stringify(payload),
+    });
+  assert.throws(
+    () => localCommentSubmission("https://example.test", {}),
+    /本机回环/,
+  );
+  const submitSql =
+    "SELECT public.portal_local_submit_comment_v1('moment','Synthetic visitor','Synthetic forbidden',100000)";
+  for (const role of ["anon", "authenticated", "service_role"]) {
+    await assert.rejects(invokeVisitorSql(role, submitSql), { code: "42501" });
+  }
+  await assert.rejects(
+    invokeVisitorSql(
+      "portal_local_comment_writer",
+      "SELECT contact FROM portal_migration_v1.comments",
+    ),
+    { code: "42501" },
+  );
+  await assert.rejects(
+    invokeVisitorSql(
+      "portal_local_comment_writer",
+      "UPDATE portal_migration_v1.comments SET state='approved'",
+    ),
+    { code: "42501" },
+  );
+  assert.equal(
+    (
+      await sendVisitor(visitorComment, momentComment, {
+        origin: "https://other.example",
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await sendVisitor(visitorComment, momentComment, {
+        "sec-fetch-site": "cross-site",
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await sendVisitor(visitorComment, momentComment, {
+        "content-type": "text/plain",
+      })
+    ).status,
+    415,
+  );
+  assert.equal(
+    (
+      await sendVisitor(visitorComment, momentComment, {
+        "content-encoding": "gzip",
+      })
+    ).status,
+    415,
+  );
+  assert.equal(
+    (await sendVisitor(visitorComment, "/api/v1/comments/post/non-fixture"))
+      .status,
+    404,
+  );
+  assert.equal(
+    (await sendVisitor({ nickname: "Real person", text: "Outside fixture" }))
+      .status,
+    400,
+  );
+  assert.equal(
+    (await sendVisitor({ ...visitorComment, state: "approved" })).status,
+    400,
+  );
+  assert.equal(
+    (
+      await sendVisitor({
+        ...visitorComment,
+        contact: "non-public@example.test",
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await sendVisitor({
+        ...visitorComment,
+        text: "Synthetic " + "a".repeat(700),
+      })
+    ).status,
+    413,
+  );
+  assert.equal(
+    (await sendVisitor({ ...visitorComment, text: "Synthetic text\n" })).status,
+    400,
+  );
+  await pg.exec(
+    "INSERT INTO portal_migration_v1.closed_comment_threads(document_id) VALUES (7600012)",
+  );
+  assert.equal((await sendVisitor()).status, 403);
+  await pg.exec(
+    "DELETE FROM portal_migration_v1.closed_comment_threads WHERE document_id=7600012",
+  );
+  const posted = await sendVisitor();
+  assert.equal(posted.status, 201, await posted.clone().text());
+  assert.equal(posted.headers.get("set-cookie"), null);
+  assert.deepEqual(await posted.json(), { data: { state: "pending" } });
+  assert.deepEqual(await visibleMomentComments(), []);
+  const parallel = await Promise.all(
+    Array.from({ length: 3 }, (_, i) =>
+      sendVisitor({
+        ...visitorComment,
+        text: "Synthetic simultaneous " + i,
+      }),
+    ),
+  );
+  assert.deepEqual(
+    parallel.map((response) => response.status).sort(),
+    [201, 201, 429],
+  );
+  assert.equal(
+    parallel
+      .find((response) => response.status === 429)
+      .headers.get("retry-after"),
+    "60",
+  );
+  for (const i of [1, 2])
+    assert.equal(
+      (
+        await sendVisitor(
+          { ...visitorComment, text: "Synthetic blog test " + i },
+          blogComment,
+        )
+      ).status,
+      201,
+    );
+  assert.equal((await sendVisitor(visitorComment, blogComment)).status, 429);
+  visitorTime += 60000;
+  assert.equal(
+    (
+      await sendVisitor(
+        { ...visitorComment, text: "Synthetic new window" },
+        blogComment,
+      )
+    ).status,
+    201,
+  );
+  const pending = (
+    await pg.query(
+      "SELECT id::text,state,contact,parent_id FROM portal_migration_v1.comments WHERE id BETWEEN 7610101 AND 7610120 ORDER BY id",
+    )
+  ).rows;
+  assert.equal(pending.length, 6);
+  assert.ok(
+    pending.every(
+      (row) =>
+        row.state === "pending" &&
+        row.contact === null &&
+        row.parent_id === null,
+    ),
+  );
+  assert.deepEqual(await visibleMomentComments(), []);
+
   assert.equal(
     (await call("/logout", "POST", undefined, authorized)).status,
     204,
@@ -1303,7 +1522,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     });
     assert.deepEqual(
       (await visibleMomentComments()).map((x) => x.id),
-      ["7610012"],
+      ["7610101"],
     );
     const saved = await pg.query(
       "SELECT revision::int AS revision, markdown, (deleted_at IS NOT NULL) AS deleted FROM " +
