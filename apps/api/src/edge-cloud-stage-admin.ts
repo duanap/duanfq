@@ -9,10 +9,48 @@ import {
 import { createCloudAdminPublishEntry } from "./edge-cloud-admin-publish.ts";
 import { createMakersPublishRepository } from "./makers-publish.ts";
 import { createMakersWebSessions } from "./makers-web-session.ts";
-import { createWebSessionGate } from "./web-session.ts";
+import { createWebSessionGate, WebSessionError } from "./web-session.ts";
 
 export const stageLoginName = "portal-stage-synthetic";
 const stageActor = 7600001;
+export const stageDraftsRpc = "portal_stage_draft_status_v1";
+const drafts = [
+  { id: "7600011", kind: "post", slug: "portal-stage-blog-first" },
+  { id: "7600012", kind: "moment", slug: "portal-stage-moment-first" },
+] as const;
+
+function revisionOf(value: unknown) {
+  if (typeof value !== "string" || !/^[1-9][0-9]{0,15}$/.test(value))
+    throw new Error("unexpected revision");
+  const revision = Number(value);
+  if (!Number.isSafeInteger(revision)) throw new Error("unexpected revision");
+  return revision;
+}
+
+function draftStatus(input: unknown) {
+  if (!Array.isArray(input) || input.length !== drafts.length)
+    throw new Error("incomplete staging draft status");
+  return drafts.map(({ id, kind, slug }) => {
+    const row = input.find((part) => part?.id === id);
+    if (
+      !row ||
+      typeof row !== "object" ||
+      Object.keys(row).length !== 5 ||
+      !Object.hasOwn(row, "published_revision") ||
+      row.kind !== kind ||
+      row.slug !== slug
+    )
+      throw new Error("unexpected staging draft status");
+    const revision = revisionOf(row.revision);
+    const publishedRevision =
+      row.published_revision === null
+        ? null
+        : revisionOf(row.published_revision);
+    if (publishedRevision !== null && publishedRevision > revision)
+      throw new Error("unexpected published revision");
+    return { id: Number(id), kind, slug, revision, publishedRevision };
+  });
+}
 const maxBody = 1024;
 const ttl = 15 * 60 * 1000;
 const stageHost =
@@ -131,6 +169,29 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
     )
       return hidden();
     if (stagePublishPath.test(url.pathname)) return publish(request);
+    if (url.pathname === "/api/v1/admin/staging/draft-status") {
+      try {
+        await gate.authorizeRead(request);
+        const reply = await client.rpc(stageDraftsRpc, {});
+        if (
+          !reply ||
+          typeof reply !== "object" ||
+          !("error" in reply) ||
+          reply.error !== null ||
+          !("data" in reply)
+        )
+          return offline();
+        return result(200, { data: draftStatus(reply.data) });
+      } catch (error) {
+        if (error instanceof WebSessionError)
+          return failure(
+            error.status,
+            error.message,
+            error.status === 405 ? { Allow: "GET" } : undefined,
+          );
+        return offline();
+      }
+    }
     if (
       url.pathname === "/api/v1/admin/session" ||
       url.pathname === "/api/v1/admin/logout"

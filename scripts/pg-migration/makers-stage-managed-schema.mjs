@@ -15,6 +15,10 @@ function budget(sql) {
   return sql;
 }
 
+export function makersManagedStageDraftStatusSql() {
+  return budget(scoped(clean(read("./makers-stage-draft-status-v1.sql"))));
+}
+
 export function makersManagedStageSql() {
   const rawBase = read("./postgres-v1.sql");
   const rows = rawBase.split("\n").filter((s) => new RegExp("^\\s*CREATE TABLE (" + pattern + ")\\(", "i").test(s));

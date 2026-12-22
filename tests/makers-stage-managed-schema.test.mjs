@@ -3,7 +3,10 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { makersManagedStageSql } from "../scripts/pg-migration/makers-stage-managed-schema.mjs";
+import {
+  makersManagedStageDraftStatusSql,
+  makersManagedStageSql,
+} from "../scripts/pg-migration/makers-stage-managed-schema.mjs";
 
 const verified = process.env.PORTAL_PGLITE_MODULE;
 assert.ok(verified);
@@ -13,29 +16,68 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
   const pg = await PGlite.create();
   t.after(() => pg.close());
   const { install, seed } = makersManagedStageSql();
-  assert.ok(Buffer.byteLength(install) <= 10000 && Buffer.byteLength(seed) <= 10000);
+  assert.ok(
+    Buffer.byteLength(install) <= 10000 && Buffer.byteLength(seed) <= 10000,
+  );
   assert.doesNotMatch(install, /CREATE\s+SCHEMA|SECURITY\s+DEFINER/i);
-  await pg.exec("CREATE ROLE service_role BYPASSRLS; CREATE ROLE anon; CREATE ROLE authenticated;");
+  await pg.exec(
+    "CREATE ROLE service_role BYPASSRLS; CREATE ROLE anon; CREATE ROLE authenticated;",
+  );
+  const statusInstall = makersManagedStageDraftStatusSql();
+  assert.ok(Buffer.byteLength(statusInstall) <= 10000);
+  assert.doesNotMatch(
+    statusInstall,
+    /CREATE\s+SCHEMA|SECURITY\s+DEFINER|portal_migration_v1/i,
+  );
+  await assert.rejects(
+    pg.exec(statusInstall),
+    /missing isolated staging marker or schema/,
+  );
   await assert.rejects(pg.exec(install), /staging marker missing/);
-  await pg.exec(await readFile(new URL("../scripts/pg-migration/makers-stage-probe-v1.sql", import.meta.url), "utf8"));
+  await pg.exec(
+    await readFile(
+      new URL(
+        "../scripts/pg-migration/makers-stage-probe-v1.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
   await pg.exec(install);
   await assert.rejects(pg.exec(install), /installed objects are present/);
-  const rls = await pg.query("SELECT count(*)::int AS n FROM pg_catalog.pg_tables WHERE schemaname='public' AND tablename LIKE 'portal_stage%' AND rowsecurity");
+  const rls = await pg.query(
+    "SELECT count(*)::int AS n FROM pg_catalog.pg_tables WHERE schemaname='public' AND tablename LIKE 'portal_stage%' AND rowsecurity",
+  );
   assert.deepEqual(rls.rows, [{ n: 6 }]);
   await pg.exec(seed);
   await pg.exec(seed);
-  const out = "SELECT slug FROM public.portal_public_content_read_v1($1,NULL,10,0)";
+  await pg.exec(statusInstall);
+  const status =
+    "SELECT id, published_revision FROM public.portal_stage_draft_status_v1()";
+  const out =
+    "SELECT slug FROM public.portal_public_content_read_v1($1,NULL,10,0)";
   const write = "SELECT public.portal_publish_document_v1($1,$2,$3,$4) AS ok";
   for (const role of ["anon", "authenticated"]) {
     await pg.exec("SET ROLE " + role);
-    await assert.rejects(pg.query("SELECT * FROM public.portal_stage_documents"), { code: "42501" });
+    await assert.rejects(
+      pg.query("SELECT * FROM public.portal_stage_documents"),
+      { code: "42501" },
+    );
+    await assert.rejects(pg.query(status), { code: "42501" });
     await assert.rejects(pg.query(out, ["post"]), { code: "42501" });
-    await assert.rejects(pg.query(write, [7600011, 1, 7600001, 1788000001000]), { code: "42501" });
+    await assert.rejects(
+      pg.query(write, [7600011, 1, 7600001, 1788000001000]),
+      { code: "42501" },
+    );
     await pg.exec("RESET ROLE");
   }
   await pg.exec("SET ROLE service_role");
+  const revisions = async () =>
+    (await pg.query(status)).rows.map((row) => row.published_revision);
+  assert.deepEqual(await revisions(), [null, null]);
   for (const [id, kind, slug] of [
-    [7600011, "post", "portal-stage-blog-first"], [7600012, "moment", "portal-stage-moment-first"],
+    [7600011, "post", "portal-stage-blog-first"],
+    [7600012, "moment", "portal-stage-moment-first"],
   ]) {
     assert.deepEqual((await pg.query(out, [kind])).rows, []);
     const args = [id, 1, 7600001, 1788000001000];
@@ -43,4 +85,5 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
     assert.equal((await pg.query(write, args)).rows[0].ok, false);
     assert.deepEqual((await pg.query(out, [kind])).rows, [{ slug }]);
   }
+  assert.deepEqual(await revisions(), ["1", "1"]);
 });

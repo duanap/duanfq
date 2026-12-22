@@ -1,7 +1,11 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { createCloudStageAdminEntry } from "../../../lib/stage-admin/edge-cloud-stage-admin.js";
+import {
+  createCloudStageAdminEntry,
+  stageDraftsRpc,
+} from "../../../lib/stage-admin/edge-cloud-stage-admin.js";
 
 const allowedRpc = new Map([
+  [stageDraftsRpc, []],
   ["portal_stage_admin_login_admit_v1", ["p_now"]],
   [
     "portal_stage_admin_session_issue_v1",

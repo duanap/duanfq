@@ -132,6 +132,16 @@ export function createWebSessionGate({
     return { digest, id: found.administratorId, csrf: found.csrf };
   }
 
+  async function authorizeRead(
+    request: Request,
+  ): Promise<{ administratorId: number }> {
+    if (request.method !== "GET")
+      throw new WebSessionError(405, "请求方法不允许");
+    requestOrigin(request, false);
+    const active = await activeSession(request);
+    return { administratorId: active.id };
+  }
+
   async function authenticatedWrite(request: Request) {
     if (!mutationMethods.has(request.method))
       throw new WebSessionError(405, "请求方法不允许");
@@ -212,5 +222,5 @@ export function createWebSessionGate({
     }
   }
 
-  return { handle, authorizeMutation };
+  return { handle, authorizeRead, authorizeMutation };
 }

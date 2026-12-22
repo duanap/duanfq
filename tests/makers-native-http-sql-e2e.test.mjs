@@ -14,6 +14,7 @@ const sq = (file) =>
 const n = "portal_migration_v1";
 const api = "/api/v1/admin";
 const map = {
+  portal_stage_draft_status_v1: [],
   portal_stage_admin_login_admit_v1: ["p_now"],
   portal_stage_admin_session_issue_v1: [
     "p_digest",
@@ -51,6 +52,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     "publish-rpc-v1.sql",
     "makers-publish-rpc-v1.sql",
     "makers-stage-session-v1.sql",
+    "makers-stage-draft-status-v1.sql",
   ])
     await pg.exec(await sq(sql));
   await pg.exec(
@@ -107,6 +109,31 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     });
   assert.deepEqual(await projection(), []);
 
+  const draftRpc = "public.portal_stage_draft_status_v1()";
+  for (const role of ["anon", "authenticated"]) {
+    await assert.rejects(
+      pg.transaction(async (sql) => {
+        await sql.exec("SET LOCAL ROLE " + role);
+        return sql.query("SELECT * FROM " + draftRpc);
+      }),
+      { code: "42501" },
+    );
+  }
+  await pg.query(
+    "INSERT INTO " +
+      n +
+      ".documents(id,kind,slug,title,markdown,revision,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+    [
+      7600040,
+      "post",
+      "must-not-list",
+      "private synthetic title",
+      "private synthetic text",
+      1,
+      Date.now(),
+    ],
+  );
+
   const artifact = await buildMakersStageAdmin();
   const load = (rel) => import(pathToFileURL(join(artifact.out, rel)).href);
   const { createStageAdminGateway } = await load(
@@ -150,10 +177,12 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
           .map((x, i) => x + " => $" + (i + 1))
           .join(",");
         const call = "public." + name + "(" + placeholders + ")";
-        const statement =
-          name === "portal_admin_session_find_v1"
-            ? "SELECT * FROM " + call
-            : "SELECT " + call + " AS value";
+        const rowsResult =
+          name === "portal_admin_session_find_v1" ||
+          name === "portal_stage_draft_status_v1";
+        const statement = rowsResult
+          ? "SELECT * FROM " + call
+          : "SELECT " + call + " AS value";
         return (
           await sql.query(
             statement,
@@ -162,7 +191,10 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
         ).rows;
       });
       return Response.json(
-        name === "portal_admin_session_find_v1" ? rows : rows[0].value,
+        name === "portal_admin_session_find_v1" ||
+          name === "portal_stage_draft_status_v1"
+          ? rows
+          : rows[0].value,
       );
     } catch (error) {
       return Response.json({ code: error.code ?? "XX000" }, { status: 400 });
@@ -214,6 +246,9 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     });
   const publish = (id, headers, revision = 1) =>
     call("/content/" + id + "/publish", "POST", { revision }, headers);
+  const draftStatus = "/staging/draft-status";
+  assert.equal((await call(draftStatus)).status, 401);
+  assert.ok(!traced.includes("portal_stage_draft_status_v1"));
   assert.equal((await publish(7600011)).status, 401);
   const signed = await call("/login", "POST", {
     username: "portal-stage-synthetic",
@@ -248,6 +283,39 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
   const cookie = { cookie: pair };
   const authorized = { ...cookie, "x-csrf-token": csrf };
   assert.equal((await call("/session", "GET", undefined, cookie)).status, 200);
+  const statuses = await call(draftStatus, "GET", undefined, cookie);
+  assert.equal(statuses.status, 200);
+  assert.equal(statuses.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await statuses.json(), {
+    data: [
+      {
+        id: 7600011,
+        kind: "post",
+        slug: "portal-stage-blog-first",
+        revision: 1,
+        publishedRevision: null,
+      },
+      {
+        id: 7600012,
+        kind: "moment",
+        slug: "portal-stage-moment-first",
+        revision: 1,
+        publishedRevision: null,
+      },
+    ],
+  });
+  assert.equal(
+    (
+      await call(draftStatus, "GET", undefined, {
+        ...cookie,
+        origin: "https://duanap.cn",
+      })
+    ).status,
+    403,
+  );
+  const wrongMethod = await call(draftStatus, "POST", {}, authorized);
+  assert.equal(wrongMethod.status, 405);
+  assert.equal(wrongMethod.headers.get("allow"), "GET");
   // Replace the gateway instance; only the same database and stored cookie retain state.
   gateway = createStageAdminGateway({ ...env }, rpcTransport);
   const refreshed = await call("/session", "GET", undefined, cookie);
@@ -272,6 +340,12 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     assert.equal((await publish(id, authorized)).status, 204);
     assert.equal((await publish(id, authorized)).status, 204);
   }
+  const publishedStatuses = await call(draftStatus, "GET", undefined, cookie);
+  assert.equal(publishedStatuses.status, 200);
+  assert.deepEqual(
+    (await publishedStatuses.json()).data.map((row) => row.publishedRevision),
+    [1, 1],
+  );
   const publicRows = await projection();
   assert.deepEqual(
     publicRows.map(({ id, kind, slug, revision }) => [
@@ -326,6 +400,11 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
   );
   assert.equal(
     (await call("/session", "GET", undefined, { cookie: expiredCookie }))
+      .status,
+    401,
+  );
+  assert.equal(
+    (await call(draftStatus, "GET", undefined, { cookie: expiredCookie }))
       .status,
     401,
   );
