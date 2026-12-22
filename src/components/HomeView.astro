@@ -12,7 +12,7 @@ const cover = latest?.cover || latest?.photos[0];
 <section class="hero"><div class="intro"><small id="greeting"></small><h1>Hi, I’m <em>{managedSite.profile.name}</em></h1><p>{managedSite.profile.intro}</p></div><div class="banner glass"><div class="vista"><img class="sprig" data-art="leaves" alt=""><img id="land" alt="草地上蜷睡的小狗"></div><div id="dots"><button aria-label="草地"></button><button aria-label="窗边"></button></div></div></section>
 <div class="cards">
 <section><h2><button data-go="作品">我的作品</button></h2><div class="glass card" id="projects"><HomeRows kind="projects" /></div></section>
-{(!hasManagedSite || managedSite.home.recentMoments) && (momentsSnapshotEnabled ? <section class="extra"><h2><button data-go="动态">最新朋友圈</button></h2><div class="glass card moment">
+{(!hasManagedSite || managedSite.home.recentMoments) && (momentsSnapshotEnabled || liveInteractions ? <section class="extra"><h2><button data-go="动态">最新朋友圈</button></h2><div class="glass card moment">
   {latest ? <>
     <button data-go={"moment-open:" + latest.id} class="post"><img data-art="leaf" alt=""><span>duanfq{"　"}<small>{latest.date}</small><br>{latest.text}</span></button>
     {cover && <button class="snapshot" data-go={"moment-photo:" + latest.id}><img data-art={cover} alt={latest.title}></button>}
