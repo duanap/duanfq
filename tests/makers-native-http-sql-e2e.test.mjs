@@ -1,0 +1,288 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { test } from "node:test";
+import { buildMakersStageAdmin } from "../scripts/build-makers-stage-admin.mjs";
+
+const stage = "https://duanfq-admin-staging-rehearsal.edgeone.run";
+const fakeDb = "https://makers-synthetic.ap-guangzhou.pg.edgeone.site";
+const sq = (file) =>
+  readFile(new URL("../scripts/pg-migration/" + file, import.meta.url), "utf8");
+const n = "portal_migration_v1";
+const api = "/api/v1/admin";
+const map = {
+  portal_stage_admin_login_admit_v1: ["p_now"],
+  portal_stage_admin_session_issue_v1: [
+    "p_digest",
+    "p_csrf",
+    "p_now",
+    "p_expires_at",
+  ],
+  portal_admin_session_find_v1: ["p_digest", "p_now"],
+  portal_admin_session_revoke_v1: ["p_digest"],
+  portal_publish_document_v1: [
+    "p_id",
+    "p_expected_revision",
+    "p_actor",
+    "p_now",
+  ],
+};
+
+test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布", async (t) => {
+  assert.match(process.versions.node, /^20\./);
+  const pglite = process.env.PORTAL_PGLITE_MODULE;
+  assert.ok(pglite);
+  const { PGlite } = await import(pathToFileURL(resolve(pglite)).href);
+  const pg = await PGlite.create();
+  t.after(() => pg.close());
+  await pg.exec(
+    "CREATE ROLE service_role; CREATE ROLE anon; CREATE ROLE authenticated; CREATE SCHEMA " +
+      n,
+  );
+  await pg.exec("SET search_path TO " + n + ",pg_catalog;");
+  await pg.exec(await sq("postgres-v1.sql"));
+  await pg.exec("RESET search_path;");
+  for (const sql of [
+    "makers-stage-probe-v1.sql",
+    "makers-stage-synthetic-seed-v1.sql",
+    "publish-rpc-v1.sql",
+    "makers-publish-rpc-v1.sql",
+    "makers-stage-session-v1.sql",
+  ])
+    await pg.exec(await sq(sql));
+  await pg.exec(
+    await readFile(
+      new URL(
+        "../scripts/edge-lab/portal-public-read-rehearsal.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  await pg.exec(
+    "GRANT USAGE ON SCHEMA " +
+      n +
+      " TO service_role, anon;" +
+      " GRANT SELECT ON " +
+      n +
+      ".documents," +
+      n +
+      ".published," +
+      n +
+      ".publication_events," +
+      n +
+      ".audit_events TO service_role;" +
+      " GRANT UPDATE(revision) ON " +
+      n +
+      ".documents TO service_role;" +
+      " GRANT UPDATE ON " +
+      n +
+      ".published TO service_role;" +
+      " GRANT INSERT ON " +
+      n +
+      ".published," +
+      n +
+      ".publication_events," +
+      n +
+      ".audit_events TO service_role;" +
+      " GRANT EXECUTE ON FUNCTION public.portal_publish_document_v1(BIGINT,BIGINT,BIGINT,BIGINT)," +
+      n +
+      ".publish_document_v1(BIGINT,BIGINT,BIGINT,BIGINT) TO service_role;" +
+      " GRANT SELECT ON " +
+      n +
+      ".published TO anon;" +
+      " GRANT EXECUTE ON FUNCTION public.portal_public_content_read_v1(TEXT,TEXT,INTEGER,INTEGER) TO anon;",
+  );
+  const projection = () =>
+    pg.transaction(async (sql) => {
+      await sql.exec("SET LOCAL ROLE anon");
+      return (
+        await sql.query(
+          "SELECT * FROM public.portal_public_content_read_v1('post',NULL,10,0) UNION ALL SELECT * FROM public.portal_public_content_read_v1('moment',NULL,10,0)",
+        )
+      ).rows;
+    });
+  assert.deepEqual(await projection(), []);
+
+  const artifact = await buildMakersStageAdmin();
+  const load = (rel) => import(pathToFileURL(join(artifact.out, rel)).href);
+  const { createStageAdminGateway } = await load(
+    "cloud-functions/api/v1/admin/[[admin]].js",
+  );
+  const { hashPassword, tokenDigest } = await load(
+    "cloud-functions/lib/stage-admin/auth.js",
+  );
+  const password = randomBytes(24).toString("base64url");
+  const key = "sk_" + randomBytes(24).toString("base64url");
+  const env = {
+    PORTAL_STAGE_ADMIN_ENABLED: "1",
+    PORTAL_STAGE_ADMIN_ORIGIN: stage,
+    PORTAL_STAGE_ADMIN_EXPIRES_MS: String(Date.now() + 600000),
+    PORTAL_STAGE_ADMIN_PASSWORD_HASH: await hashPassword(password),
+    PORTAL_STAGE_DB_HOST: new URL(fakeDb).host,
+    DUANFQ_PG_URL: fakeDb + "/rest/v1/",
+    DUANFQ_PG_SECRET_KEY: key,
+  };
+  const traced = [];
+  // This shim models only PostgREST transport/result encoding. It never supplies business results.
+  const gateway = createStageAdminGateway(env, async (url, init) => {
+    const name = url.slice((fakeDb + "/rest/v1/rpc/").length);
+    assert.equal(url, fakeDb + "/rest/v1/rpc/" + name);
+    assert.ok(Object.hasOwn(map, name));
+    assert.equal(init.headers.apikey, key);
+    const args = JSON.parse(init.body);
+    assert.deepEqual(Object.keys(args).sort(), [...map[name]].sort());
+    traced.push(name);
+    try {
+      const rows = await pg.transaction(async (sql) => {
+        await sql.exec("SET LOCAL ROLE service_role");
+        const placeholders = map[name]
+          .map((x, i) => x + " => $" + (i + 1))
+          .join(",");
+        const call = "public." + name + "(" + placeholders + ")";
+        const statement =
+          name === "portal_admin_session_find_v1"
+            ? "SELECT * FROM " + call
+            : "SELECT " + call + " AS value";
+        return (
+          await sql.query(
+            statement,
+            map[name].map((k) => args[k]),
+          )
+        ).rows;
+      });
+      return Response.json(
+        name === "portal_admin_session_find_v1" ? rows : rows[0].value,
+      );
+    } catch (error) {
+      return Response.json({ code: error.code ?? "XX000" }, { status: 400 });
+    }
+  });
+  const server = createServer(async (req, res) => {
+    try {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = chunks.length
+        ? Buffer.concat(chunks).toString("utf8")
+        : undefined;
+      const got = await gateway(
+        new Request(stage + req.url, {
+          method: req.method,
+          headers: req.headers,
+          body,
+        }),
+      );
+      res.writeHead(got.status, Object.fromEntries(got.headers));
+      res.end(Buffer.from(await got.arrayBuffer()));
+    } catch {
+      res.writeHead(500).end();
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  t.after(
+    () =>
+      new Promise((resolve) => {
+        server.close(resolve);
+        server.closeAllConnections();
+      }),
+  );
+  const base = "http://127.0.0.1:" + server.address().port;
+  const call = (path, method = "GET", body, headers = {}) =>
+    fetch(base + api + path, {
+      method,
+      headers: {
+        origin: stage,
+        "sec-fetch-site": "same-origin",
+        "content-type": "application/json",
+        ...headers,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  const publish = (id, headers, revision = 1) =>
+    call("/content/" + id + "/publish", "POST", { revision }, headers);
+  assert.equal((await publish(7600011)).status, 401);
+  const signed = await call("/login", "POST", {
+    username: "portal-stage-synthetic",
+    password,
+  });
+  assert.equal(signed.status, 200);
+  const pair = signed.headers.get("set-cookie").split(";")[0];
+  assert.match(signed.headers.get("set-cookie"), /HttpOnly/);
+  const {
+    data: { csrf },
+  } = await signed.json();
+  const session = (
+    await pg.query(
+      "SELECT token_digest, administrator_id::text, csrf FROM public.portal_stage_sessions_v1",
+    )
+  ).rows;
+  assert.deepEqual(session, [
+    {
+      token_digest: tokenDigest(pair.split("=")[1]),
+      administrator_id: "7600001",
+      csrf,
+    },
+  ]);
+  const cookie = { cookie: pair };
+  const authorized = { ...cookie, "x-csrf-token": csrf };
+  assert.equal((await call("/session", "GET", undefined, cookie)).status, 200);
+  assert.equal((await publish(7600011, cookie)).status, 403);
+  assert.notEqual((await publish(7600011, authorized, 2)).status, 204);
+  assert.deepEqual(await projection(), []);
+  for (const id of [7600011, 7600012]) {
+    assert.equal((await publish(id, authorized)).status, 204);
+    assert.equal((await publish(id, authorized)).status, 204);
+  }
+  const publicRows = await projection();
+  assert.deepEqual(
+    publicRows.map(({ id, kind, slug, revision }) => [
+      id,
+      kind,
+      slug,
+      revision,
+    ]),
+    [
+      ["7600011", "post", "portal-stage-blog-first", "1"],
+      ["7600012", "moment", "portal-stage-moment-first", "1"],
+    ],
+  );
+  for (const table of ["publication_events", "audit_events"])
+    assert.equal(
+      (
+        await pg.query(
+          "SELECT count(*)::int AS n FROM " +
+            n +
+            "." +
+            table +
+            " WHERE action='publish'",
+        )
+      ).rows[0].n,
+      2,
+    );
+  assert.equal(
+    (await call("/logout", "POST", undefined, authorized)).status,
+    204,
+  );
+  assert.equal((await call("/session", "GET", undefined, cookie)).status, 401);
+  assert.equal(
+    (
+      await pg.query(
+        "SELECT count(*)::int AS n FROM public.portal_stage_sessions_v1",
+      )
+    ).rows[0].n,
+    0,
+  );
+  assert.ok(Object.keys(map).every((name) => traced.includes(name)));
+  if (process.env.PORTAL_SYNTHETIC_PROJECTION_OUT)
+    await writeFile(
+      process.env.PORTAL_SYNTHETIC_PROJECTION_OUT,
+      JSON.stringify(publicRows),
+      { flag: "wx", mode: 0o600 },
+    );
+});
