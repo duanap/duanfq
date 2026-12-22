@@ -38,11 +38,21 @@ PUBLISH_WINDOW = (
     int(datetime(2028, 1, 1, tzinfo=timezone.utc).timestamp()) * 1000,
 )
 PROJECTION_KEYS = {"id", "kind", "slug", "title", "markdown", "revision", "published_at"}
+PROJECTION_STATES = {
+    "both": frozenset(STAGE_FIXTURE),
+    "blog-withdrawn": frozenset({7600012}),
+    "moment-withdrawn": frozenset({7600011}),
+    "all-withdrawn": frozenset(),
+}
 
 
-def validated_projection(raw):
+def validated_projection(raw, *, state="both"):
+    expected = PROJECTION_STATES.get(state)
+    if expected is None:
+        raise PublishError("未知的合成发布投影状态")
+
     def refuse():
-        raise PublishError("隔离投影不是精确批准的两条合成公开记录")
+        raise PublishError("隔离投影和指定的合成公开状态不一致")
 
     def unique(pairs):
         result = dict(pairs)
@@ -68,7 +78,7 @@ def validated_projection(raw):
         rows = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
     except (ValueError, RecursionError):
         refuse()
-    if not isinstance(rows, list) or len(rows) != 2:
+    if not isinstance(rows, list) or len(rows) != len(expected):
         refuse()
     dates = {}
     for row in rows:
@@ -77,12 +87,14 @@ def validated_projection(raw):
         key = decimal(row["id"])
         stamp = decimal(row["published_at"])
         if (
-            key in dates or key not in STAGE_FIXTURE or decimal(row["revision"]) != 1
+            key in dates or key not in expected or decimal(row["revision"]) != 1
             or tuple(row[name] for name in ("kind", "slug", "title", "markdown")) != STAGE_FIXTURE[key]
             or not PUBLISH_WINDOW[0] <= stamp < PUBLISH_WINDOW[1]
         ):
             refuse()
         dates[key] = datetime.fromtimestamp(stamp // 1000, tz=timezone.utc).date().isoformat()
+    if dates.keys() != expected:
+        refuse()
     return dates
 
 
@@ -91,17 +103,20 @@ def staging_inputs(released):
     if released is None:
         return baseline
     baseline["site"]["settings"]["maintenanceNotice"] = "隔离 PostgreSQL 已发布合成投影，非正式站"
-    post = baseline["blog"]["posts"][0]
-    moment = baseline["moments"]["moments"][0]
-    for key, entry in [(7600011, post), (7600012, moment)]:
+    for key, section, collection in ((7600011, "blog", "posts"), (7600012, "moments", "moments")):
+        view = baseline[section]
+        sample = view[collection][0]
+        if key not in released:
+            view[collection] = []
+            view["managed"] = []
+            continue
         _kind, slug, title, body = STAGE_FIXTURE[key]
-        entry.update(id=slug, title=title, date=released[key])
-        if key == 7600011:
-            entry.update(description="隔离 PostgreSQL 已发布合成博客", markdown="## 合成发布验证\n\n" + body)
-            baseline["blog"]["managed"] = [slug]
+        sample.update(id=slug, title=title, date=released[key])
+        if section == "blog":
+            sample.update(description="隔离 PostgreSQL 已发布合成博客", markdown="## 合成发布验证\n\n" + body)
         else:
-            entry.update(text=body)
-            baseline["moments"]["managed"] = [slug]
+            sample.update(text=body)
+        view["managed"] = [slug]
     return baseline
 
 
@@ -209,15 +224,18 @@ const image = () => sharp({create:{width:160,height:96,channels:3,background:'#6
 
 
 def validate_output(site, synthetic_public, content):
-    post = content['blog']['posts'][0]
-    moment = content['moments']['moments'][0]
+    posts = content["blog"]["posts"]
+    moments = content["moments"]["moments"]
     # Exact rendered route allowlist: historic articles/works and admin must never ship.
     known = {
         "index.html", "404.html", "about/index.html", "works/index.html",
         "activity/blog/index.html", "activity/blog/archive/index.html", "activity/moments/index.html",
         "links/index.html",
-        f"blog/{post['id']}/index.html", f"activity/moments/{moment['id']}/index.html",
+    } | {f"blog/{post['id']}/index.html" for post in posts} | {
+        f"activity/moments/{moment['id']}/index.html" for moment in moments
     }
+    expected_ids = {row["id"] for row in posts + moments}
+    missing = {POST, MOMENT, *(row[1] for row in STAGE_FIXTURE.values())} - expected_ids
     static = {str(p.relative_to(synthetic_public).as_posix())
               for p in synthetic_public.rglob("*") if p.is_file()}
     found = set()
@@ -236,8 +254,14 @@ def validate_output(site, synthetic_public, content):
             text = path.read_bytes()
             if re.search(rb"(?:duanap\.cn|github\.com/duanap|182827046|2023002747|53050202000823)", text, re.I):
                 raise PublishError("预览输出含正式站标识：" + rel)
-    for slug, marker in [(post["id"], post["markdown"].split("\n\n")[1].encode("utf-8")),
-                         (moment["id"], moment["text"].encode("utf-8"))]:
+            if any(slug.encode("ascii") in text for slug in missing):
+                raise PublishError("预览输出含未发布合成记录路径：" + rel)
+    if not known.issubset(found):
+        raise PublishError("预览缺少规定页面")
+    markers = [(post["id"], post["markdown"].split("\n\n")[1]) for post in posts]
+    markers.extend((moment["id"], moment["text"]) for moment in moments)
+    for slug, value in markers:
+        marker = value.encode("utf-8")
         paths = [site / rel for rel in found if rel.endswith(f"/{slug}/index.html")]
         if len(paths) != 1 or marker not in paths[0].read_bytes():
             raise PublishError("合成详情未实际生成")
@@ -286,6 +310,7 @@ def main():
     cli.add_argument("--node", required=True, type=Path)
     cli.add_argument("--release-id", required=True)
     cli.add_argument("--published-projection", type=Path)
+    cli.add_argument("--projection-state", choices=PROJECTION_STATES, default="both")
     args = cli.parse_args()
     if not args.node.is_absolute() or not args.node.is_file():
         cli.error("需要显式的本机 Node 22 绝对路径")
@@ -294,13 +319,19 @@ def main():
     source_label = "postgres-published-synthetic" if args.published_projection else "baseline-synthetic"
     if not args.release_id.startswith(source_label + "-"):
         cli.error("release-id 须以 " + source_label + "- 开头")
-    released = validated_projection(args.published_projection) if args.published_projection else None
+    if args.projection_state != "both" and not args.published_projection:
+        cli.error("必须提供实际 PostgreSQL 公开投影，不能从 Demo 构建撤回状态")
+    released = (
+        validated_projection(args.published_projection, state=args.projection_state)
+        if args.published_projection else None
+    )
     item = parent / args.release_id
     receipt = record(None, item, mode="preview", release_id=args.release_id,
                      node=str(args.node), builder=partial(build, released=released))
     print(json.dumps({"fileCount": len(receipt["files"]), "deploymentId": None,
                       "site": str(item / "site"), "previewOnly": True,
-                      "inputKind": source_label}, ensure_ascii=False))
+                      "inputKind": source_label, "projectionState":
+                      args.projection_state if args.published_projection else None}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

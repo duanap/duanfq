@@ -2,7 +2,8 @@ import { boundedHttpJson, HttpBodyTooLarge } from "./bounded-http-json.ts";
 import { createWebSessionGate, WebSessionError } from "./web-session.ts";
 import type { WebSessionOptions } from "./web-session.ts";
 
-const route = /^\/api\/v1\/admin\/content\/([1-9]\d{0,15})\/publish$/;
+const route =
+  /^\/api\/v1\/admin\/content\/([1-9]\d{0,15})\/(publish|withdraw)$/;
 const maxBody = 1024;
 
 export interface CloudPublishCommand {
@@ -16,11 +17,17 @@ export type CloudPublishRepository = (
   command: CloudPublishCommand,
 ) => Promise<"published" | "unchanged" | "not_found" | "conflict">;
 
+export type CloudWithdrawRepository = (
+  command: CloudPublishCommand,
+) => Promise<"withdrawn" | "unchanged" | "not_found" | "conflict">;
+
 interface Options {
   readonly enabled?: boolean;
   readonly session: WebSessionOptions;
   /** Exactly one atomic publish call; never invoke separate projection/audit writes. */
   readonly publish: CloudPublishRepository;
+  /** Opt-in until the storage adapter supports atomic withdrawal and scheduling. */
+  readonly withdraw?: CloudWithdrawRepository;
 }
 
 function result(
@@ -85,13 +92,15 @@ export function createCloudAdminPublishEntry(options?: Options) {
 
   const gate = createWebSessionGate(options.session);
   const clock = options.session.now ?? Date.now;
-  const publish = options.publish;
+  const { publish, withdraw } = options;
 
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     const path = route.exec(url.pathname);
     if (!path || url.href.includes("?") || url.hash)
       return result(404, "路径不存在");
+    const transition = path[2] === "withdraw" ? withdraw : publish;
+    if (!transition) return result(404, "路径不存在");
     if (request.method !== "POST")
       return result(405, "请求方法不允许", { Allow: "POST" });
     const id = Number(path[1]);
@@ -104,14 +113,15 @@ export function createCloudAdminPublishEntry(options?: Options) {
       if (!Number.isSafeInteger(now) || now < 0)
         return result(503, "发布服务暂不可用");
 
-      let outcome: Awaited<ReturnType<CloudPublishRepository>>;
+      let outcome: Awaited<ReturnType<typeof transition>>;
       try {
-        outcome = await publish({ id, revision, administratorId, now });
+        outcome = await transition({ id, revision, administratorId, now });
       } catch {
         return result(503, "发布服务暂不可用");
       }
       switch (outcome) {
         case "published":
+        case "withdrawn":
         case "unchanged":
           return result(204);
         case "not_found":

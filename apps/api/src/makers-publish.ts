@@ -1,9 +1,14 @@
-import type { CloudPublishRepository } from "./edge-cloud-admin-publish.ts";
+import type {
+  CloudPublishRepository,
+  CloudWithdrawRepository,
+} from "./edge-cloud-admin-publish.ts";
 
 /** A future, separately authorized public-schema name; no SQL is exposed here. */
 export const makersPublishRpc = "portal_publish_document_v1";
+export const makersStageWithdrawRpc = "portal_stage_withdraw_document_v1";
 
-type Parameters = {
+type ParametersForTransition = Parameters<CloudPublishRepository>[0];
+type RpcParameters = {
   readonly p_id: number;
   readonly p_expected_revision: number;
   readonly p_actor: number;
@@ -11,7 +16,7 @@ type Parameters = {
 };
 
 export interface MakersPublishClient {
-  rpc(name: string, parameters: Parameters): PromiseLike<unknown>;
+  rpc(name: string, parameters: RpcParameters): PromiseLike<unknown>;
 }
 
 interface Options {
@@ -27,6 +32,20 @@ function unavailable(): Error {
 export function createMakersPublishRepository(
   options?: Options,
 ): CloudPublishRepository {
+  return createTransition(makersPublishRpc, "published", options);
+}
+
+export function createMakersStageWithdrawRepository(
+  options?: Options,
+): CloudWithdrawRepository {
+  return createTransition(makersStageWithdrawRpc, "withdrawn", options);
+}
+
+function createTransition<T extends "published" | "withdrawn">(
+  rpc: string,
+  success: T,
+  options?: Options,
+) {
   if (options?.enabled !== true) {
     return async () => {
       throw unavailable();
@@ -34,7 +53,14 @@ export function createMakersPublishRepository(
   }
   const { client } = options;
 
-  return async ({ id, revision, administratorId, now }) => {
+  return async ({
+    id,
+    revision,
+    administratorId,
+    now,
+  }: ParametersForTransition): Promise<
+    T | "unchanged" | "not_found" | "conflict"
+  > => {
     if (
       [id, revision, administratorId].some(
         (integer) => !Number.isSafeInteger(integer) || integer < 1,
@@ -46,7 +72,7 @@ export function createMakersPublishRepository(
     }
     let result: unknown;
     try {
-      result = await client.rpc(makersPublishRpc, {
+      result = await client.rpc(rpc, {
         p_id: id,
         p_expected_revision: revision,
         p_actor: administratorId,
@@ -76,7 +102,7 @@ export function createMakersPublishRepository(
     }
     // @edgeone/makers-pg 0.0.2 wraps every non-null scalar in a one-element array.
     if (!Array.isArray(data) || data.length !== 1) throw unavailable();
-    if (data[0] === true) return "published";
+    if (data[0] === true) return success;
     if (data[0] === false) return "unchanged";
     throw unavailable();
   };

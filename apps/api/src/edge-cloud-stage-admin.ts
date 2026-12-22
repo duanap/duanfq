@@ -7,7 +7,10 @@ import {
   verifyPassword,
 } from "./auth.ts";
 import { createCloudAdminPublishEntry } from "./edge-cloud-admin-publish.ts";
-import { createMakersPublishRepository } from "./makers-publish.ts";
+import {
+  createMakersPublishRepository,
+  createMakersStageWithdrawRepository,
+} from "./makers-publish.ts";
 import { createMakersWebSessions } from "./makers-web-session.ts";
 import { createWebSessionGate, WebSessionError } from "./web-session.ts";
 
@@ -55,8 +58,8 @@ const maxBody = 1024;
 const ttl = 15 * 60 * 1000;
 const stageHost =
   /^https:\/\/(?:duanfq-admin-staging|duanfq-runtime-diagnostic)-[a-z0-9]{6,32}\.edgeone\.run$/;
-const stagePublishPath =
-  /^\/api\/v1\/admin\/content\/(7600011|7600012)\/publish$/;
+const stagePublicationPath =
+  /^\/api\/v1\/admin\/content\/(7600011|7600012)\/(publish|withdraw)$/;
 
 interface StageOptions {
   readonly enabled?: boolean;
@@ -64,6 +67,8 @@ interface StageOptions {
   readonly passwordHash: string;
   readonly loginUntil: number;
   readonly now?: () => number;
+  /** Off for old migrations; may only be opened for the synthetic fixture. */
+  readonly enableSyntheticWithdrawal?: boolean;
   // The platform binding supplies the service-only client, never a browser value.
   readonly client: {
     rpc(
@@ -135,6 +140,14 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
     enabled: true,
     session,
     publish: createMakersPublishRepository({ enabled: true, client }),
+    ...(options.enableSyntheticWithdrawal === true
+      ? {
+          withdraw: createMakersStageWithdrawRepository({
+            enabled: true,
+            client,
+          }),
+        }
+      : {}),
   });
 
   async function booleanRpc(
@@ -168,7 +181,7 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
       loginUntil - at > 24 * 60 * 60 * 1000
     )
       return hidden();
-    if (stagePublishPath.test(url.pathname)) return publish(request);
+    if (stagePublicationPath.test(url.pathname)) return publish(request);
     if (url.pathname === "/api/v1/admin/staging/draft-status") {
       try {
         await gate.authorizeRead(request);

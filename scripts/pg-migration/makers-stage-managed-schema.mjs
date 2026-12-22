@@ -15,6 +15,10 @@ function budget(sql) {
   return sql;
 }
 
+export function makersManagedStageWithdrawSql() {
+  return budget(scoped(clean(read("./makers-stage-withdraw-v1.sql"))));
+}
+
 export function makersManagedStageDraftStatusSql() {
   return budget(scoped(clean(read("./makers-stage-draft-status-v1.sql"))));
 }

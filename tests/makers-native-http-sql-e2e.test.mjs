@@ -24,6 +24,12 @@ const map = {
   ],
   portal_admin_session_find_v1: ["p_digest", "p_now"],
   portal_admin_session_revoke_v1: ["p_digest"],
+  portal_stage_withdraw_document_v1: [
+    "p_id",
+    "p_expected_revision",
+    "p_actor",
+    "p_now",
+  ],
   portal_publish_document_v1: [
     "p_id",
     "p_expected_revision",
@@ -53,6 +59,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     "makers-publish-rpc-v1.sql",
     "makers-stage-session-v1.sql",
     "makers-stage-draft-status-v1.sql",
+    "makers-stage-withdraw-v1.sql",
   ])
     await pg.exec(await sq(sql));
   await pg.exec(
@@ -150,6 +157,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     .digest("hex");
   const env = {
     PORTAL_STAGE_ADMIN_ENABLED: "1",
+    PORTAL_STAGE_WITHDRAW_ENABLED: "1",
     PORTAL_STAGE_ADMIN_ORIGIN_PROOF_KEY: signingKey.toString("hex"),
     PORTAL_STAGE_ADMIN_EXPIRES_MS: String(Date.now() + 600000),
     PORTAL_STAGE_ADMIN_PASSWORD_HASH: await hashPassword(password),
@@ -246,10 +254,14 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     });
   const publish = (id, headers, revision = 1) =>
     call("/content/" + id + "/publish", "POST", { revision }, headers);
+  const withdraw = (id, headers, revision = 1) =>
+    call("/content/" + id + "/withdraw", "POST", { revision }, headers);
   const draftStatus = "/staging/draft-status";
   assert.equal((await call(draftStatus)).status, 401);
   assert.ok(!traced.includes("portal_stage_draft_status_v1"));
   assert.equal((await publish(7600011)).status, 401);
+  assert.equal((await withdraw(7600011)).status, 401);
+  assert.ok(!traced.includes("portal_stage_withdraw_document_v1"));
   const signed = await call("/login", "POST", {
     username: "portal-stage-synthetic",
     password,
@@ -372,6 +384,89 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
       ).rows[0].n,
       2,
     );
+  assert.equal((await withdraw(7600011, cookie)).status, 403);
+  assert.equal(
+    (await withdraw(7600011, { ...authorized, origin: "https://duanap.cn" }))
+      .status,
+    403,
+  );
+  assert.equal((await withdraw(7600040, authorized)).status, 404);
+  assert.ok(!traced.includes("portal_stage_withdraw_document_v1"));
+  assert.equal((await withdraw(7600011, authorized, 2)).status, 409);
+  assert.deepEqual(await projection(), publicRows);
+  gateway = createStageAdminGateway(
+    { ...env, PORTAL_STAGE_WITHDRAW_ENABLED: "0" },
+    rpcTransport,
+  );
+  assert.equal((await withdraw(7600011, authorized)).status, 404);
+  gateway = createStageAdminGateway(env, rpcTransport);
+
+  // A failed audit insert must not remove the published row or the separate publication event.
+  await pg.exec(
+    "ALTER TABLE " +
+      n +
+      ".audit_events ADD CONSTRAINT reject_withdraw_rehearsal CHECK (action <> 'withdraw')",
+  );
+  assert.equal((await withdraw(7600011, authorized)).status, 503);
+  assert.deepEqual(await projection(), publicRows);
+  const withdrawnCount = async (table) =>
+    (
+      await pg.query(
+        "SELECT count(*)::int AS n FROM " +
+          n +
+          "." +
+          table +
+          " WHERE action='withdraw'",
+      )
+    ).rows[0].n;
+  assert.equal(await withdrawnCount("publication_events"), 0);
+  await pg.exec(
+    "ALTER TABLE " +
+      n +
+      ".audit_events DROP CONSTRAINT reject_withdraw_rehearsal",
+  );
+
+  const duplicate = await Promise.all([
+    withdraw(7600011, authorized),
+    withdraw(7600011, authorized),
+  ]);
+  assert.deepEqual(
+    duplicate.map((response) => response.status),
+    [204, 204],
+  );
+  const withdrawnProjection = await projection();
+  assert.deepEqual(
+    withdrawnProjection.map((row) => row.id),
+    ["7600012"],
+  );
+  assert.equal(await withdrawnCount("publication_events"), 1);
+  assert.equal(await withdrawnCount("audit_events"), 1);
+  const afterWithdrawal = await call(draftStatus, "GET", undefined, cookie);
+  assert.deepEqual(
+    (await afterWithdrawal.json()).data.map((row) => [
+      row.revision,
+      row.publishedRevision,
+    ]),
+    [
+      [1, null],
+      [1, 1],
+    ],
+  );
+  assert.equal(
+    (
+      await pg.query(
+        "SELECT count(*)::int AS n FROM " +
+          n +
+          ".revisions WHERE document_id=7600011",
+      )
+    ).rows[0].n,
+    1,
+  );
+  assert.equal((await publish(7600011, authorized)).status, 204);
+  assert.deepEqual(
+    (await projection()).map((row) => row.id),
+    ["7600011", "7600012"],
+  );
   assert.equal(
     (await call("/logout", "POST", undefined, authorized)).status,
     204,
@@ -428,7 +523,13 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
   if (process.env.PORTAL_SYNTHETIC_PROJECTION_OUT)
     await writeFile(
       process.env.PORTAL_SYNTHETIC_PROJECTION_OUT,
-      JSON.stringify(publicRows),
+      JSON.stringify(await projection()),
+      { flag: "wx", mode: 0o600 },
+    );
+  if (process.env.PORTAL_SYNTHETIC_WITHDRAWN_PROJECTION_OUT)
+    await writeFile(
+      process.env.PORTAL_SYNTHETIC_WITHDRAWN_PROJECTION_OUT,
+      JSON.stringify(withdrawnProjection),
       { flag: "wx", mode: 0o600 },
     );
 });

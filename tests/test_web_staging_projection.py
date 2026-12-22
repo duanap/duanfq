@@ -7,7 +7,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from rehearse_web_staging import (
-    PUBLISH_WINDOW, STAGE_FIXTURE, PublishError, staging_inputs, validated_projection,
+    PUBLISH_WINDOW, PROJECTION_STATES, STAGE_FIXTURE, PublishError, staging_inputs,
+    validated_projection, validate_output,
 )
 
 
@@ -22,9 +23,9 @@ class ProjectionTests(unittest.TestCase):
             for idx, (id_, row) in enumerate(STAGE_FIXTURE.items())
         ]
 
-    def validate(self, rows):
+    def validate(self, rows, **options):
         self.source.write_text(json.dumps(rows), encoding="utf-8")
-        return validated_projection(self.source)
+        return validated_projection(self.source, **options)
 
     def test_approves_only_fixed_content_and_keeps_modes_separate(self):
         verified = staging_inputs(self.validate(list(reversed(self.rows))))
@@ -47,6 +48,34 @@ class ProjectionTests(unittest.TestCase):
         for rows in [self.rows[:1], self.rows + self.rows[:1], {"data": self.rows}]:
             with self.assertRaises(PublishError):
                 self.validate(rows)
+
+    def test_only_expected_withdrawn_state_accepted_without_sample_fallback(self):
+        for state, keys in PROJECTION_STATES.items():
+            rows = [row for row in self.rows if int(row["id"]) in keys]
+            with self.subTest(state=state):
+                fixture = staging_inputs(self.validate(rows, state=state))
+                self.assertEqual(set(self.validate(rows, state=state)), keys)
+                self.assertEqual(fixture["blog"]["managed"],
+                                 [STAGE_FIXTURE[7600011][1]] if 7600011 in keys else [])
+                self.assertEqual(fixture["moments"]["managed"],
+                                 [STAGE_FIXTURE[7600012][1]] if 7600012 in keys else [])
+                self.assertEqual(len(fixture["blog"]["posts"]), int(7600011 in keys))
+                self.assertEqual(len(fixture["moments"]["moments"]), int(7600012 in keys))
+        for state, rows in [("blog-withdrawn",self.rows[:1]),("moment-withdrawn",self.rows[1:]),
+                            ("both",[]),("all-withdrawn",self.rows),("bogus",[])]:
+            with self.subTest(state=state), self.assertRaises(PublishError):
+                self.validate(rows,state=state)
+
+    def test_rejects_a_withdrawn_route_even_if_the_renderer_emits_it(self):
+        site = self.source.parent / "site"
+        static = self.source.parent / "public"
+        static.mkdir()
+        leaked = site / "blog/portal-stage-blog-first/index.html"
+        leaked.parent.mkdir(parents=True)
+        leaked.write_text("withdrawn", encoding="utf-8")
+        expected = staging_inputs(self.validate(self.rows[1:], state="blog-withdrawn"))
+        with self.assertRaisesRegex(PublishError, "未批准的预览输出路径"):
+            validate_output(site, static, expected)
 
     def test_rejects_duplicate_json_keys(self):
         encoded = json.dumps(self.rows).replace('"revision": "1"', '"revision": "1", "revision": "1"')

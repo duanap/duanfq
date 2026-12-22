@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import {
   makersManagedStageDraftStatusSql,
   makersManagedStageSql,
+  makersManagedStageWithdrawSql,
 } from "../scripts/pg-migration/makers-stage-managed-schema.mjs";
 
 const verified = process.env.PORTAL_PGLITE_MODULE;
@@ -52,6 +53,15 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
   await pg.exec(seed);
   await pg.exec(seed);
   await pg.exec(statusInstall);
+  const withdrawalInstall = makersManagedStageWithdrawSql();
+  assert.ok(Buffer.byteLength(withdrawalInstall) <= 10000);
+  assert.doesNotMatch(
+    withdrawalInstall,
+    /CREATE\s+SCHEMA|SECURITY\s+DEFINER|portal_migration_v1/i,
+  );
+  await pg.exec(withdrawalInstall);
+  const withdraw =
+    "SELECT public.portal_stage_withdraw_document_v1($1,$2,$3,$4) AS ok";
   const status =
     "SELECT id, published_revision FROM public.portal_stage_draft_status_v1()";
   const out =
@@ -64,6 +74,10 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
       { code: "42501" },
     );
     await assert.rejects(pg.query(status), { code: "42501" });
+    await assert.rejects(
+      pg.query(withdraw, [7600011, 1, 7600001, 1788000002000]),
+      { code: "42501" },
+    );
     await assert.rejects(pg.query(out, ["post"]), { code: "42501" });
     await assert.rejects(
       pg.query(write, [7600011, 1, 7600001, 1788000001000]),
@@ -85,5 +99,19 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
     assert.equal((await pg.query(write, args)).rows[0].ok, false);
     assert.deepEqual((await pg.query(out, [kind])).rows, [{ slug }]);
   }
+  assert.deepEqual(await revisions(), ["1", "1"]);
+  const args = [7600011, 1, 7600001, 1788000002000];
+  await assert.rejects(
+    pg.query(withdraw, [7600011, 1, 7600042, 1788000002000]),
+    { code: "P7101" },
+  );
+  await assert.rejects(
+    pg.query(withdraw, [7600039, 1, 7600001, 1788000002000]),
+    { code: "P7101" },
+  );
+  assert.equal((await pg.query(withdraw, args)).rows[0].ok, true);
+  assert.equal((await pg.query(withdraw, args)).rows[0].ok, false);
+  assert.deepEqual(await revisions(), [null, "1"]);
+  assert.equal((await pg.query(write, args)).rows[0].ok, true);
   assert.deepEqual(await revisions(), ["1", "1"]);
 });
