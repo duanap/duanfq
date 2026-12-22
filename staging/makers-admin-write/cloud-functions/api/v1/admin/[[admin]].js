@@ -6,6 +6,8 @@ import {
   stageDraftEditRpc,
   stageDraftCreateRpc,
   stageDraftListRpc,
+  stageCommentListRpc,
+  stageCommentReviewRpc,
   stageHistoryRpc,
   stageRestoreRpc,
 } from "../../../lib/stage-admin/edge-cloud-stage-admin.js";
@@ -28,6 +30,8 @@ const allowedRpc = new Map([
     ["p_actor", "p_kind", "p_markdown", "p_now", "p_slug", "p_title"],
   ],
   [stageDraftListRpc, ["p_actor", "p_kind", "p_limit", "p_offset"]],
+  [stageCommentListRpc, ["p_actor", "p_limit", "p_offset", "p_state"]],
+  [stageCommentReviewRpc, ["p_actor", "p_id", "p_now", "p_pinned", "p_state"]],
   [
     stageDraftEditRpc,
     [
@@ -164,6 +168,7 @@ export function createStageAdminGateway(
       enableSyntheticWithdrawal: env.PORTAL_STAGE_WITHDRAW_ENABLED === "1",
       enableSyntheticRestore: env.PORTAL_STAGE_RESTORE_ENABLED === "1",
       enableSyntheticDraft: env.PORTAL_STAGE_DRAFT_ENABLED === "1",
+      enableSyntheticReview: env.PORTAL_STAGE_REVIEW_ENABLED === "1",
       enableSyntheticNewDraftPublication:
         env.PORTAL_STAGE_NEW_DRAFT_PUBLICATION_ENABLED === "1",
       client: {
@@ -190,7 +195,9 @@ export function createStageAdminGateway(
           if (response.redirected) throw new Error("unexpected redirect");
           const json = await boundedJson(
             response,
-            name === stageDraftListRpc ? 8192 : 4096,
+            [stageDraftListRpc, stageCommentListRpc].includes(name)
+              ? 8192
+              : 4096,
           );
           if (!response.ok) {
             return {

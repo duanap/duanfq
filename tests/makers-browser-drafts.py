@@ -88,11 +88,24 @@ def main():
         assert restored.value.status==200
         expect(page.get_by_text("已恢复为新的草稿版本", exact=True)).to_be_visible()
         expect(page.get_by_label("Markdown 内容")).to_have_value("Synthetic historical body.")
+        page.get_by_role("button", name="访客互动", exact=True).click()
+        review = page.get_by_role("region", name="访客互动审核")
+        row = review.get_by_role("listitem").filter(has_text="Synthetic browser approval")
+        expect(row).to_have_count(1)
+        expect(review.get_by_role("button", name="友链审核")).to_have_count(0)
+        expect(row.get_by_role("button", name="删除", exact=True)).to_have_count(0)
+        with page.expect_response(lambda response: response.request.method=="PUT" and response.url.endswith("/comments/7610012")) as approval:
+            row.get_by_role("button", name="通过", exact=True).click()
+        assert approval.value.status == 204
+        expect(row).to_have_count(0)
+        review.get_by_label("状态").select_option("approved")
+        expect(row).to_have_count(1)
+        expect(row.get_by_role("button", name="管理员回复")).to_have_count(0)
         page.get_by_role("button", name="退出登录").click()
         expect(page.get_by_role("button", name="登录", exact=True)).to_be_visible()
         context.close()
         browser.close()
-    print("原 React 管理端：翻页、新建、刷新读回、编辑、确认发布、软删除、下架和历史恢复通过")
+    print("原 React 管理端：翻页、新建、刷新读回、编辑、确认发布、软删除、下架、历史恢复、隔离评论审批通过")
 
 
 if __name__ == "__main__":

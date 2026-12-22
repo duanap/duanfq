@@ -24,6 +24,13 @@ export const stageDraftReadRpc = "portal_stage_draft_read_v1";
 export const stageDraftEditRpc = "portal_stage_draft_edit_v1";
 export const stageDraftCreateRpc = "portal_stage_draft_create_v1";
 export const stageDraftListRpc = "portal_stage_draft_list_v1";
+export const stageCommentListRpc = "portal_stage_review_comments_list_v1";
+export const stageCommentReviewRpc = "portal_stage_review_comment_v1";
+const reviewBase = "/api/v1/admin/interactions";
+const reviewComments = reviewBase + "/comments";
+const reviewAction =
+  /^\/api\/v1\/admin\/interactions\/comments\/(76100(?:0[1-9]|1[0-9]|20))$/;
+const reviewStates = ["pending", "approved", "rejected", "hidden"];
 const createdDraftSlug = /^portal-stage-post-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const draftTitle = /^Synthetic [ -~]{1,118}$/;
 const draftMarkdown = /^Synthetic [ -~]{1,1014}$/;
@@ -132,6 +139,7 @@ interface StageOptions {
   readonly enableSyntheticWithdrawal?: boolean;
   readonly enableSyntheticRestore?: boolean;
   readonly enableSyntheticDraft?: boolean;
+  readonly enableSyntheticReview?: boolean;
   readonly enableSyntheticNewDraftPublication?: boolean;
   // The platform binding supplies the service-only client, never a browser value.
   readonly client: {
@@ -668,11 +676,160 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
     }
   }
 
+  async function moderate(
+    request: Request,
+    url: URL,
+    id: string | undefined,
+    at: number,
+  ) {
+    if (options?.enableSyntheticReview !== true) return hidden();
+    const writing = id !== undefined;
+    const allowed = writing ? "PUT" : "GET";
+    if (request.method !== allowed)
+      return failure(405, "请求方法不支持", { Allow: allowed });
+    try {
+      const { administratorId } = await (writing
+        ? gate.authorizeMutation(request)
+        : gate.authorizeRead(request));
+      if (url.pathname === reviewBase + "/policy")
+        return result(200, {
+          data: { comments: false, friends: false, stageCommentsOnly: true },
+        });
+      if (!writing) {
+        const filters = url.searchParams;
+        const state = filters.get("state") ?? "pending";
+        const pageText = filters.get("page") ?? "1";
+        if (
+          !reviewStates.includes(state) ||
+          !/^[1-3]$/.test(pageText) ||
+          url.search.length > 64 ||
+          [...filters.keys()].some(
+            (key) =>
+              !["state", "page"].includes(key) ||
+              filters.getAll(key).length !== 1,
+          )
+        )
+          return failure(400, "审核分页参数无效");
+        const page = Number(pageText);
+        const reply = await client.rpc(stageCommentListRpc, {
+          p_actor: administratorId,
+          p_state: state,
+          p_limit: 11,
+          p_offset: (page - 1) * 10,
+        });
+        if (
+          !reply ||
+          typeof reply !== "object" ||
+          !("data" in reply) ||
+          !("error" in reply) ||
+          reply.error !== null ||
+          !Array.isArray(reply.data) ||
+          reply.data.length > 11
+        )
+          return offline();
+        const rows = reply.data.map((row) => {
+          if (
+            !row ||
+            typeof row !== "object" ||
+            Object.keys(row).length !== 7 ||
+            typeof row.id !== "string" ||
+            !reviewAction.test(reviewComments + "/" + row.id) ||
+            typeof row.nickname !== "string" ||
+            !/^Synthetic [ -~]{1,30}$/.test(row.nickname) ||
+            typeof row.text !== "string" ||
+            !/^Synthetic [ -~]{1,400}$/.test(row.text) ||
+            row.state !== state ||
+            (row.pinned !== 0 && row.pinned !== 1) ||
+            !drafts.some(
+              (draft) => draft.kind === row.kind && draft.slug === row.slug,
+            )
+          )
+            throw new Error("invalid synthetic review row");
+          return {
+            id: Number(row.id),
+            nickname: row.nickname,
+            text: row.text,
+            state: row.state,
+            pinned: row.pinned,
+            kind: row.kind,
+            slug: row.slug,
+          };
+        });
+        if (new Set(rows.map((row) => row.id)).size !== rows.length)
+          return offline();
+        return result(200, {
+          data: rows.slice(0, 10),
+          pagination: { page, limit: 10, hasMore: rows.length > 10 },
+        });
+      }
+      if (
+        request.headers.get("content-type")?.split(";")[0]?.trim() !==
+        "application/json"
+      )
+        return failure(415, "审核请求需要 JSON");
+      const body = await boundedHttpJson(request, 256);
+      if (
+        !body ||
+        typeof body !== "object" ||
+        !("state" in body) ||
+        !("pinned" in body) ||
+        Object.keys(body).length !== 2 ||
+        typeof body.state !== "string" ||
+        !reviewStates.slice(1).includes(body.state) ||
+        typeof body.pinned !== "boolean" ||
+        (body.pinned && body.state !== "approved")
+      )
+        return failure(400, "审核操作无效");
+      const reply = await client.rpc(stageCommentReviewRpc, {
+        p_actor: administratorId,
+        p_id: Number(id),
+        p_state: body.state,
+        p_pinned: Number(body.pinned),
+        p_now: at,
+      });
+      if (
+        !reply ||
+        typeof reply !== "object" ||
+        !("error" in reply) ||
+        !("data" in reply)
+      )
+        return offline();
+      if (
+        reply.error &&
+        typeof reply.error === "object" &&
+        "code" in reply.error
+      ) {
+        if (reply.error.code === "P7101") return hidden();
+        if (reply.error.code === "P7102")
+          return failure(409, "目前状态不能执行此审核操作");
+      }
+      const outcome =
+        Array.isArray(reply.data) && reply.data.length === 1
+          ? reply.data[0]
+          : null;
+      if (reply.error !== null || typeof outcome !== "boolean")
+        return offline();
+      return new Response(null, {
+        status: 204,
+        headers: { "Cache-Control": "private, no-store" },
+      });
+    } catch (error) {
+      if (error instanceof WebSessionError)
+        return failure(error.status, error.message);
+      if (error instanceof HttpBodyTooLarge)
+        return failure(413, "审核请求过大");
+      if (error instanceof SyntaxError)
+        return failure(400, "审核请求需要有效 JSON");
+      return offline();
+    }
+  }
+
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     if (
       url.origin !== origin ||
-      (url.href.includes("?") && url.pathname !== draftCollectionPath) ||
+      (url.href.includes("?") &&
+        ![draftCollectionPath, reviewComments].includes(url.pathname)) ||
       url.hash
     )
       return hidden();
@@ -684,6 +841,13 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
       loginUntil - at > 24 * 60 * 60 * 1000
     )
       return hidden();
+    const reviewId = reviewAction.exec(url.pathname)?.[1];
+    if (
+      reviewId ||
+      url.pathname === reviewComments ||
+      url.pathname === reviewBase + "/policy"
+    )
+      return moderate(request, url, reviewId, at);
     if (url.pathname === draftCollectionPath)
       return collection(request, url, at);
     if (stagePublicationPath.test(url.pathname)) return publish(request);

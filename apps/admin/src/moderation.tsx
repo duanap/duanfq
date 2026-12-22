@@ -41,6 +41,7 @@ export default function Moderation({
   const [policy, setPolicy] = useState<{
     comments: boolean;
     friends: boolean;
+    stageCommentsOnly?: boolean;
   } | null>(null);
   const [response, setResponse] = useState("");
   const [error, setError] = useState(false);
@@ -56,9 +57,13 @@ export default function Moderation({
   useEffect(() => {
     let present = true;
     Promise.all([
-      request<{ data: { comments: boolean; friends: boolean } }>(
-        "/interactions/policy",
-      ),
+      request<{
+        data: {
+          comments: boolean;
+          friends: boolean;
+          stageCommentsOnly?: boolean;
+        };
+      }>("/interactions/policy"),
       request<{ data: Item[]; pagination: { hasMore: boolean } }>(
         `/interactions/${kind}?state=${filter}&page=${page}`,
       ),
@@ -117,7 +122,7 @@ export default function Moderation({
     <section className="moderation" aria-label="访客互动审核">
       <h2>访客互动审核</h2>
       <p>访客联系方式只在本后台用于审核，不对外显示，也不自动发送通知。</p>
-      {policy && (
+      {policy && !policy.stageCommentsOnly && (
         <div className="actions">
           <label>
             <input
@@ -166,18 +171,20 @@ export default function Moderation({
         >
           评论审核
         </button>
-        <button
-          disabled={busy}
-          aria-pressed={kind === "friends"}
-          onClick={() => {
-            setKind("friends");
-            setPage(1);
-            setConfirmation(null);
-            setReply(null);
-          }}
-        >
-          友链审核
-        </button>
+        {policy && !policy.stageCommentsOnly && (
+          <button
+            disabled={busy}
+            aria-pressed={kind === "friends"}
+            onClick={() => {
+              setKind("friends");
+              setPage(1);
+              setConfirmation(null);
+              setReply(null);
+            }}
+          >
+            友链审核
+          </button>
+        )}
         <label>
           状态{" "}
           <select
@@ -190,11 +197,15 @@ export default function Moderation({
               setReply(null);
             }}
           >
-            {Object.entries(labels).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
+            {Object.entries(labels)
+              .filter(
+                ([value]) => !policy?.stageCommentsOnly || value !== "deleted",
+              )
+              .map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
           </select>
         </label>
       </div>
@@ -257,37 +268,40 @@ export default function Moderation({
                       >
                         {item.pinned ? "取消置顶" : "置顶"}
                       </button>
-                      <button
-                        disabled={busy}
-                        onClick={() => setReply({ id: item.id, text: "" })}
-                      >
-                        管理员回复
-                      </button>
+                      {!policy?.stageCommentsOnly && (
+                        <button
+                          disabled={busy}
+                          onClick={() => setReply({ id: item.id, text: "" })}
+                        >
+                          管理员回复
+                        </button>
+                      )}
                     </>
                   )}
-                  {confirmation === item.id ? (
-                    <>
+                  {!policy?.stageCommentsOnly &&
+                    (confirmation === item.id ? (
+                      <>
+                        <button
+                          disabled={busy}
+                          onClick={() => void review(item.id, "deleted")}
+                        >
+                          确认删除并清除联系方式
+                        </button>
+                        <button
+                          disabled={busy}
+                          onClick={() => setConfirmation(null)}
+                        >
+                          取消
+                        </button>
+                      </>
+                    ) : (
                       <button
                         disabled={busy}
-                        onClick={() => void review(item.id, "deleted")}
+                        onClick={() => setConfirmation(item.id)}
                       >
-                        确认删除并清除联系方式
+                        删除
                       </button>
-                      <button
-                        disabled={busy}
-                        onClick={() => setConfirmation(null)}
-                      >
-                        取消
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      disabled={busy}
-                      onClick={() => setConfirmation(item.id)}
-                    >
-                      删除
-                    </button>
-                  )}
+                    ))}
                 </div>
               )}
               {reply?.id === item.id && item.kind && item.slug && (

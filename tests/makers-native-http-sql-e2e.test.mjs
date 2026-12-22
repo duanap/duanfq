@@ -16,6 +16,19 @@ const n = "portal_migration_v1";
 const api = "/api/v1/admin";
 const map = {
   portal_stage_draft_status_v1: [],
+  portal_stage_review_comments_list_v1: [
+    "p_actor",
+    "p_state",
+    "p_limit",
+    "p_offset",
+  ],
+  portal_stage_review_comment_v1: [
+    "p_actor",
+    "p_id",
+    "p_state",
+    "p_pinned",
+    "p_now",
+  ],
   portal_stage_admin_login_admit_v1: ["p_now"],
   portal_stage_admin_session_issue_v1: [
     "p_digest",
@@ -98,6 +111,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     "makers-stage-restore-v1.sql",
     "makers-stage-draft-edit-v1.sql",
     "makers-stage-new-draft-transition-v1.sql",
+    "makers-stage-review-comments-v1.sql",
   ])
     await pg.exec(await sq(sql));
   await pg.exec(
@@ -142,6 +156,15 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
       n +
       ".published TO anon;" +
       " GRANT EXECUTE ON FUNCTION public.portal_public_content_read_v1(TEXT,TEXT,INTEGER,INTEGER) TO anon;",
+  );
+  await pg.exec(
+    await readFile(
+      new URL(
+        "../scripts/edge-lab/portal-public-comments-read-v1.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
   );
   const projection = () =>
     pg.transaction(async (sql) => {
@@ -198,6 +221,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     PORTAL_STAGE_WITHDRAW_ENABLED: "1",
     PORTAL_STAGE_RESTORE_ENABLED: "1",
     PORTAL_STAGE_DRAFT_ENABLED: "1",
+    PORTAL_STAGE_REVIEW_ENABLED: "1",
     PORTAL_STAGE_NEW_DRAFT_PUBLICATION_ENABLED: "1",
     PORTAL_STAGE_ADMIN_ORIGIN_PROOF_KEY: signingKey.toString("hex"),
     PORTAL_STAGE_ADMIN_EXPIRES_MS: String(Date.now() + 600000),
@@ -234,6 +258,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
           name === "portal_stage_draft_read_v1" ||
           name === "portal_stage_draft_edit_v1" ||
           name === "portal_stage_draft_create_v1" ||
+          name === "portal_stage_review_comments_list_v1" ||
           name === "portal_stage_draft_list_v1";
         const statement = rowsResult
           ? "SELECT * FROM " + call
@@ -253,6 +278,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
           name === "portal_stage_draft_read_v1" ||
           name === "portal_stage_draft_edit_v1" ||
           name === "portal_stage_draft_create_v1" ||
+          name === "portal_stage_review_comments_list_v1" ||
           name === "portal_stage_draft_list_v1"
           ? rows
           : rows[0].value,
@@ -1032,6 +1058,153 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     ).rows[0].n,
     1,
   );
+  // Only existing, published synthetic topics and marked comments are available for review.
+  await pg.exec(
+    "INSERT INTO portal_migration_v1.comments(id,document_id,nickname,text,contact,state,created_at) " +
+      "SELECT 7610000+s,7600012,'Synthetic visitor','Synthetic review '||s," +
+      "'private-fixture@example.test','pending',100+s FROM generate_series(1,11) s;" +
+      "INSERT INTO portal_migration_v1.comments(id,document_id,nickname,text,state,created_at) VALUES " +
+      "(7610012,7600012,'Synthetic reviewer','Synthetic browser approval','pending',500)," +
+      "(7610013,7600012,'Outside fixture','Must not be listed','pending',501)," +
+      "(7610021,7600012,'Synthetic visitor','Outside id','pending',502);",
+  );
+  const reviewListUrl = "/interactions/comments?state=pending&page=1";
+  const review = (id, headers, state = "approved", pinned = false) =>
+    call("/interactions/comments/" + id, "PUT", { state, pinned }, headers);
+  const visibleMomentComments = () =>
+    pg.transaction(async (sql) => {
+      await sql.exec("SET LOCAL ROLE anon");
+      return (
+        (
+          await sql.query(
+            "SELECT comments FROM public.portal_public_approved_comments_v1('moment','portal-stage-moment-first',20,0)",
+          )
+        ).rows[0]?.comments ?? []
+      );
+    });
+  assert.equal((await call(reviewListUrl)).status, 401);
+  const unchangedGateway = gateway;
+  gateway = createStageAdminGateway(
+    { ...env, PORTAL_STAGE_REVIEW_ENABLED: undefined },
+    rpcTransport,
+  );
+  assert.equal(
+    (await call(reviewListUrl, "GET", undefined, cookie)).status,
+    404,
+  );
+  gateway = unchangedGateway;
+  assert.deepEqual(
+    await (await call("/interactions/policy", "GET", undefined, cookie)).json(),
+    {
+      data: { comments: false, friends: false, stageCommentsOnly: true },
+    },
+  );
+  assert.equal(
+    (await call(reviewListUrl + "&page=2", "GET", undefined, cookie)).status,
+    400,
+  );
+  const rawReviewList = await pg.transaction(async (sql) => {
+    await sql.exec("SET LOCAL ROLE service_role");
+    return (
+      await sql.query(
+        "SELECT * FROM public.portal_stage_review_comments_list_v1(7600001,'pending',11,0)",
+      )
+    ).rows;
+  });
+  assert.equal(rawReviewList.length, 11);
+  assert.deepEqual(Object.keys(rawReviewList[0]).sort(), [
+    "id",
+    "kind",
+    "nickname",
+    "pinned",
+    "slug",
+    "state",
+    "text",
+  ]);
+  const list = await call(reviewListUrl, "GET", undefined, cookie);
+  assert.equal(list.status, 200, await list.clone().text());
+  assert.equal(list.headers.get("cache-control"), "private, no-store");
+  const listBody = await list.json();
+  assert.equal(listBody.pagination.hasMore, true);
+  assert.equal(listBody.data.length, 10);
+  assert.equal(listBody.data[0].id, 7610012);
+  assert.doesNotMatch(
+    JSON.stringify(listBody),
+    /Outside fixture|private-fixture|contact/,
+  );
+  assert.equal(
+    (
+      await (
+        await call(
+          "/interactions/comments?state=pending&page=2",
+          "GET",
+          undefined,
+          cookie,
+        )
+      ).json()
+    ).data.length,
+    2,
+  );
+  assert.deepEqual(await visibleMomentComments(), []);
+  assert.equal((await review(7610001, cookie)).status, 403);
+  assert.equal((await review(7610013, authorized)).status, 404);
+  assert.equal((await review(7610021, authorized)).status, 404);
+  assert.equal((await review(7610001, authorized, "hidden")).status, 409);
+  assert.equal(
+    (
+      await review(7610001, {
+        ...authorized,
+        Origin: "https://untrusted.example",
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await review(7610001, authorized, "deleted")).status, 400);
+  assert.deepEqual(
+    (
+      await Promise.all([
+        review(7610001, authorized),
+        review(7610001, authorized),
+      ])
+    ).map((x) => x.status),
+    [204, 204],
+  );
+  assert.deepEqual(
+    (await visibleMomentComments()).map((x) => x.id),
+    ["7610001"],
+  );
+  assert.equal(
+    (await review(7610001, authorized, "approved", true)).status,
+    204,
+  );
+  assert.equal((await visibleMomentComments())[0].pinned, 1);
+  assert.equal((await review(7610001, authorized, "hidden")).status, 204);
+  assert.deepEqual(await visibleMomentComments(), []);
+  await pg.exec(
+    "ALTER TABLE portal_migration_v1.audit_events ADD CONSTRAINT reject_fixture_review CHECK (subject_id<>7610002)",
+  );
+  assert.equal((await review(7610002, authorized)).status, 503);
+  assert.deepEqual(
+    (
+      await pg.query(
+        "SELECT state FROM portal_migration_v1.comments WHERE id=7610002",
+      )
+    ).rows,
+    [{ state: "pending" }],
+  );
+  assert.deepEqual(await visibleMomentComments(), []);
+  await pg.exec(
+    "ALTER TABLE portal_migration_v1.audit_events DROP CONSTRAINT reject_fixture_review",
+  );
+  assert.equal(
+    (
+      await pg.query(
+        "SELECT count(*)::int AS n FROM portal_migration_v1.audit_events WHERE subject_id=7610001 AND action LIKE 'comment:%'",
+      )
+    ).rows[0].n,
+    3,
+  );
+
   assert.equal(
     (await call("/logout", "POST", undefined, authorized)).status,
     204,
@@ -1128,6 +1301,10 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
       );
       child.stdin.end(JSON.stringify({ origin: base, password }));
     });
+    assert.deepEqual(
+      (await visibleMomentComments()).map((x) => x.id),
+      ["7610012"],
+    );
     const saved = await pg.query(
       "SELECT revision::int AS revision, markdown, (deleted_at IS NOT NULL) AS deleted FROM " +
         n +
