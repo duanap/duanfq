@@ -24,6 +24,13 @@ const map = {
   ],
   portal_admin_session_find_v1: ["p_digest", "p_now"],
   portal_admin_session_revoke_v1: ["p_digest"],
+  portal_stage_restore_revision_v1: [
+    "p_id",
+    "p_expected_revision",
+    "p_from",
+    "p_actor",
+    "p_now",
+  ],
   portal_stage_withdraw_document_v1: [
     "p_id",
     "p_expected_revision",
@@ -60,6 +67,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     "makers-stage-session-v1.sql",
     "makers-stage-draft-status-v1.sql",
     "makers-stage-withdraw-v1.sql",
+    "makers-stage-restore-v1.sql",
   ])
     await pg.exec(await sq(sql));
   await pg.exec(
@@ -158,6 +166,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
   const env = {
     PORTAL_STAGE_ADMIN_ENABLED: "1",
     PORTAL_STAGE_WITHDRAW_ENABLED: "1",
+    PORTAL_STAGE_RESTORE_ENABLED: "1",
     PORTAL_STAGE_ADMIN_ORIGIN_PROOF_KEY: signingKey.toString("hex"),
     PORTAL_STAGE_ADMIN_EXPIRES_MS: String(Date.now() + 600000),
     PORTAL_STAGE_ADMIN_PASSWORD_HASH: await hashPassword(password),
@@ -187,7 +196,8 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
         const call = "public." + name + "(" + placeholders + ")";
         const rowsResult =
           name === "portal_admin_session_find_v1" ||
-          name === "portal_stage_draft_status_v1";
+          name === "portal_stage_draft_status_v1" ||
+          name === "portal_stage_restore_revision_v1";
         const statement = rowsResult
           ? "SELECT * FROM " + call
           : "SELECT " + call + " AS value";
@@ -200,7 +210,8 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
       });
       return Response.json(
         name === "portal_admin_session_find_v1" ||
-          name === "portal_stage_draft_status_v1"
+          name === "portal_stage_draft_status_v1" ||
+          name === "portal_stage_restore_revision_v1"
           ? rows
           : rows[0].value,
       );
@@ -256,6 +267,8 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     call("/content/" + id + "/publish", "POST", { revision }, headers);
   const withdraw = (id, headers, revision = 1) =>
     call("/content/" + id + "/withdraw", "POST", { revision }, headers);
+  const restore = (id, headers, revision = 3, from = 2) =>
+    call("/content/" + id + "/restore", "POST", { revision, from }, headers);
   const draftStatus = "/staging/draft-status";
   assert.equal((await call(draftStatus)).status, 401);
   assert.ok(!traced.includes("portal_stage_draft_status_v1"));
@@ -467,6 +480,92 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     (await projection()).map((row) => row.id),
     ["7600011", "7600012"],
   );
+  const lastPublic = await projection();
+  // Seed revision differences in the isolated test database; no app publish shortcut.
+  await pg.query(
+    "UPDATE " +
+      n +
+      ".documents SET revision=3, title=$1, markdown=$2 WHERE id=7600011",
+    ["Synthetic current blog", "Synthetic not yet published."],
+  );
+  await pg.query(
+    "INSERT INTO " +
+      n +
+      ".revisions VALUES (7600011,3,'portal-stage-blog-first',$1,$2,$3), " +
+      "(7600012,2,'portal-stage-moment-first','Synthetic other draft','Synthetic other body.',$3)",
+    ["Synthetic current blog", "Synthetic not yet published.", Date.now()],
+  );
+  assert.equal((await restore(7600011, cookie)).status, 403);
+  assert.equal((await restore(7600040, authorized)).status, 404);
+  assert.equal((await restore(7600011, authorized, 3, 3)).status, 400);
+  assert.ok(!traced.includes("portal_stage_restore_revision_v1"));
+  assert.equal((await restore(7600011, authorized, 2, 1)).status, 409);
+  assert.equal((await restore(7600011, authorized)).status, 404);
+  await pg.query(
+    "INSERT INTO " +
+      n +
+      ".revisions VALUES (7600011,2,'portal-stage-blog-first',$1,$2,$3)",
+    ["Synthetic older blog", "Synthetic historical body.", Date.now()],
+  );
+  await pg.exec(
+    "ALTER TABLE " +
+      n +
+      ".audit_events ADD CONSTRAINT reject_restore_rehearsal CHECK (action <> 'draft.restore')",
+  );
+  assert.equal((await restore(7600011, authorized)).status, 503);
+  const draftRevision = async () =>
+    (
+      await pg.query(
+        "SELECT revision::int AS n FROM " + n + ".documents WHERE id=7600011",
+      )
+    ).rows[0].n;
+  assert.equal(await draftRevision(), 3);
+  assert.equal(
+    (
+      await pg.query(
+        "SELECT count(*)::int AS n FROM " +
+          n +
+          ".revisions WHERE document_id=7600011",
+      )
+    ).rows[0].n,
+    3,
+  );
+  await pg.exec(
+    "ALTER TABLE " +
+      n +
+      ".audit_events DROP CONSTRAINT reject_restore_rehearsal",
+  );
+  gateway = createStageAdminGateway(
+    { ...env, PORTAL_STAGE_RESTORE_ENABLED: "0" },
+    rpcTransport,
+  );
+  assert.equal((await restore(7600011, authorized)).status, 404);
+  gateway = createStageAdminGateway(env, rpcTransport);
+  const restoreRace = await Promise.all([
+    restore(7600011, authorized),
+    restore(7600011, authorized),
+  ]);
+  assert.deepEqual(
+    restoreRace.map((response) => response.status).sort(),
+    [200, 409],
+  );
+  const saved = (await restoreRace.find((response) => response.ok).json()).data;
+  assert.equal(saved.revision, 4);
+  assert.equal(saved.markdown, "Synthetic historical body.");
+  assert.equal(saved.title, "Synthetic older blog");
+  assert.equal(await draftRevision(), 4);
+  assert.equal(
+    (
+      await pg.query(
+        "SELECT count(*)::int AS n FROM " +
+          n +
+          ".audit_events WHERE action='draft.restore'",
+      )
+    ).rows[0].n,
+    1,
+  );
+  assert.deepEqual(await projection(), lastPublic);
+
   assert.equal(
     (await call("/logout", "POST", undefined, authorized)).status,
     204,

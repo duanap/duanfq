@@ -7,6 +7,7 @@ import {
   makersManagedStageDraftStatusSql,
   makersManagedStageSql,
   makersManagedStageWithdrawSql,
+  makersManagedStageRestoreSql,
 } from "../scripts/pg-migration/makers-stage-managed-schema.mjs";
 
 const verified = process.env.PORTAL_PGLITE_MODULE;
@@ -60,6 +61,15 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
     /CREATE\s+SCHEMA|SECURITY\s+DEFINER|portal_migration_v1/i,
   );
   await pg.exec(withdrawalInstall);
+  const historyInstall = makersManagedStageRestoreSql();
+  assert.ok(Buffer.byteLength(historyInstall) <= 10000);
+  assert.doesNotMatch(
+    historyInstall,
+    /CREATE\s+SCHEMA|SECURITY\s+DEFINER|portal_migration_v1/i,
+  );
+  await pg.exec(historyInstall);
+  const restore =
+    "SELECT * FROM public.portal_stage_restore_revision_v1($1,$2,$3,$4,$5)";
   const withdraw =
     "SELECT public.portal_stage_withdraw_document_v1($1,$2,$3,$4) AS ok";
   const status =
@@ -74,6 +84,10 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
       { code: "42501" },
     );
     await assert.rejects(pg.query(status), { code: "42501" });
+    await assert.rejects(
+      pg.query(restore, [7600011, 2, 1, 7600001, 1788000002500]),
+      { code: "42501" },
+    );
     await assert.rejects(
       pg.query(withdraw, [7600011, 1, 7600001, 1788000002000]),
       { code: "42501" },
@@ -113,5 +127,19 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
   assert.equal((await pg.query(withdraw, args)).rows[0].ok, false);
   assert.deepEqual(await revisions(), [null, "1"]);
   assert.equal((await pg.query(write, args)).rows[0].ok, true);
+  assert.deepEqual(await revisions(), ["1", "1"]);
+  await assert.rejects(
+    pg.query(restore, [7600011, 2, 1, 7600042, 1788000002500]),
+    { code: "P7101" },
+  );
+  await pg.query(
+    "UPDATE public.portal_stage_documents SET revision=2 WHERE id=7600011",
+  );
+  const saved = await pg.query(
+    restore,
+    [7600011, 2, 1, 7600001, 1788000002500],
+  );
+  assert.equal(saved.rows[0].revision, "3");
+  assert.equal(saved.rows[0].markdown, "Synthetic blog body v1.");
   assert.deepEqual(await revisions(), ["1", "1"]);
 });

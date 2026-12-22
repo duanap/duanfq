@@ -1,4 +1,4 @@
-import { boundedHttpJson } from "./bounded-http-json.ts";
+import { boundedHttpJson, HttpBodyTooLarge } from "./bounded-http-json.ts";
 import {
   passwordValid,
   sessionToken,
@@ -17,6 +17,8 @@ import { createWebSessionGate, WebSessionError } from "./web-session.ts";
 export const stageLoginName = "portal-stage-synthetic";
 const stageActor = 7600001;
 export const stageDraftsRpc = "portal_stage_draft_status_v1";
+export const stageRestoreRpc = "portal_stage_restore_revision_v1";
+
 const drafts = [
   { id: "7600011", kind: "post", slug: "portal-stage-blog-first" },
   { id: "7600012", kind: "moment", slug: "portal-stage-moment-first" },
@@ -58,6 +60,8 @@ const maxBody = 1024;
 const ttl = 15 * 60 * 1000;
 const stageHost =
   /^https:\/\/(?:duanfq-admin-staging|duanfq-runtime-diagnostic)-[a-z0-9]{6,32}\.edgeone\.run$/;
+const stageRestorePath =
+  /^\/api\/v1\/admin\/content\/(7600011|7600012)\/restore$/;
 const stagePublicationPath =
   /^\/api\/v1\/admin\/content\/(7600011|7600012)\/(publish|withdraw)$/;
 
@@ -69,6 +73,7 @@ interface StageOptions {
   readonly now?: () => number;
   /** Off for old migrations; may only be opened for the synthetic fixture. */
   readonly enableSyntheticWithdrawal?: boolean;
+  readonly enableSyntheticRestore?: boolean;
   // The platform binding supplies the service-only client, never a browser value.
   readonly client: {
     rpc(
@@ -169,6 +174,118 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
     return reply.data[0];
   }
 
+  async function restore(request: Request, id: string, at: number) {
+    if (options?.enableSyntheticRestore !== true) return hidden();
+    if (request.method !== "POST")
+      return failure(405, "请求方法不支持", { Allow: "POST" });
+    try {
+      const { administratorId } = await gate.authorizeMutation(request);
+      if (
+        request.headers
+          .get("content-type")
+          ?.split(";")[0]
+          ?.trim()
+          .toLowerCase() !== "application/json"
+      )
+        return failure(415, "恢复请求须使用 JSON");
+      let value: unknown;
+      try {
+        const length = request.headers.get("content-length");
+        if (
+          length !== null &&
+          (!/^\d+$/.test(length) || Number(length) > maxBody)
+        )
+          return failure(413, "恢复请求过大");
+        value = await boundedHttpJson(request, maxBody);
+      } catch (error) {
+        return error instanceof HttpBodyTooLarge
+          ? failure(413, "恢复请求过大")
+          : failure(400, "恢复请求无效");
+      }
+      if (
+        !value ||
+        typeof value !== "object" ||
+        Object.keys(value).length !== 2 ||
+        !("revision" in value) ||
+        !("from" in value) ||
+        typeof value.revision !== "number" ||
+        typeof value.from !== "number" ||
+        !Number.isSafeInteger(value.revision) ||
+        !Number.isSafeInteger(value.from) ||
+        value.from < 1 ||
+        value.from >= value.revision ||
+        value.revision >= Number.MAX_SAFE_INTEGER
+      )
+        return failure(400, "只能恢复该稿的较早修订");
+
+      const reply = await client.rpc(stageRestoreRpc, {
+        p_id: Number(id),
+        p_expected_revision: value.revision,
+        p_from: value.from,
+        p_actor: administratorId,
+        p_now: at,
+      });
+      if (
+        !reply ||
+        typeof reply !== "object" ||
+        !("error" in reply) ||
+        !("data" in reply)
+      )
+        return offline();
+      if (
+        reply.data === null &&
+        reply.error &&
+        typeof reply.error === "object" &&
+        "code" in reply.error
+      ) {
+        if (reply.error.code === "P7101")
+          return failure(404, "内容或历史修订不存在");
+        if (reply.error.code === "P7102")
+          return failure(409, "内容已更新，请重新载入");
+      }
+      if (
+        reply.error !== null ||
+        !Array.isArray(reply.data) ||
+        reply.data.length !== 1
+      )
+        return offline();
+      const item = reply.data[0];
+      const fixture = drafts.find((entry) => entry.id === id);
+      if (
+        !item ||
+        typeof item !== "object" ||
+        Object.keys(item).length !== 7 ||
+        item.id !== id ||
+        item.kind !== fixture?.kind ||
+        item.slug !== fixture?.slug ||
+        typeof item.title !== "string" ||
+        typeof item.markdown !== "string" ||
+        !item.title.startsWith("Synthetic ") ||
+        !item.markdown.startsWith("Synthetic ") ||
+        item.title.length > 128 ||
+        item.markdown.length > 1024 ||
+        revisionOf(item.revision) !== value.revision + 1 ||
+        revisionOf(item.updated_at) !== at
+      )
+        return offline();
+      return result(200, {
+        data: {
+          id: Number(id),
+          kind: item.kind,
+          slug: item.slug,
+          title: item.title,
+          markdown: item.markdown,
+          revision: value.revision + 1,
+          updatedAt: at,
+        },
+      });
+    } catch (error) {
+      if (error instanceof WebSessionError)
+        return failure(error.status, error.message);
+      return offline();
+    }
+  }
+
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     if (url.origin !== origin || url.href.includes("?") || url.hash)
@@ -182,6 +299,8 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
     )
       return hidden();
     if (stagePublicationPath.test(url.pathname)) return publish(request);
+    const restorePath = stageRestorePath.exec(url.pathname);
+    if (restorePath) return restore(request, restorePath[1]!, at);
     if (url.pathname === "/api/v1/admin/staging/draft-status") {
       try {
         await gate.authorizeRead(request);
