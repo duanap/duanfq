@@ -377,7 +377,8 @@ test(
       draft.markdown,
     );
     assert.equal(primaryRows.length, 2);
-    const nonce = Date.now();
+    // Keep the existing preview ID prefix, but not a deep Windows path ending past 260 chars.
+    const nonce = Date.now().toString(36);
     async function compile(suffix, state, prior) {
       const id = "postgres-published-synthetic-png-" + nonce + "-" + suffix;
       const projection = join(temp, suffix + ".json");
@@ -440,7 +441,7 @@ test(
       !(await (await fetch(base + "/sitemap.xml")).text()).includes(moment),
     );
 
-    const arc = join(root, "test-results", "portal-png-archive-" + nonce);
+    const arc = join(root, "test-results", "pa-" + nonce);
     await command(["deploy/portal_release_archive.py", "init", "--root", arc]);
     for (const rel of [first, withdrawn])
       await command([
