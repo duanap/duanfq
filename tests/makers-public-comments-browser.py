@@ -26,9 +26,12 @@ with sync_playwright() as pw:
         expect(more).to_be_hidden()
         expect(comments.get_by_role("status")).to_contain_text("仅供阅读")
 
+        # V1.4 首页在手机宽度隐藏朋友圈卡片，桌面打开后再验窄屏详情。
+        page.set_viewport_size({"width": 1440, "height": 900})
         page.goto(origin + "/")
         expect(page.locator("#like")).to_have_count(0)
         page.locator('[data-go="moment-open:' + moment + '"]').click()
+        page.set_viewport_size({"width": 390, "height": 844})
         expect(page.locator('[data-action^="love:"]')).to_have_count(0)
         button = page.locator('[data-action="reply:' + moment + '"]')
         button.click()
