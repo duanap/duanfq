@@ -15,7 +15,7 @@ const stageActor = 7600001;
 const maxBody = 1024;
 const ttl = 15 * 60 * 1000;
 const stageHost =
-  /^https:\/\/duanfq-admin-staging-[a-z0-9]{6,32}\.edgeone\.run$/;
+  /^https:\/\/(?:duanfq-admin-staging|duanfq-runtime-diagnostic)-[a-z0-9]{6,32}\.edgeone\.run$/;
 const stagePublishPath =
   /^\/api\/v1\/admin\/content\/(7600011|7600012)\/publish$/;
 

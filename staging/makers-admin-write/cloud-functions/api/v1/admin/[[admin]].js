@@ -15,7 +15,7 @@ const allowedRpc = new Map([
   ],
 ]);
 const previewOrigin =
-  /^https:\/\/duanfq-admin-staging-[a-z0-9]{6,32}\.edgeone\.run$/;
+  /^https:\/\/(?:duanfq-admin-staging|duanfq-runtime-diagnostic)-[a-z0-9]{6,32}\.edgeone\.run$/;
 
 function denied() {
   return new Response(null, {
