@@ -14,6 +14,8 @@ const allowedRpc = new Map([
     ["p_actor", "p_expected_revision", "p_id", "p_now"],
   ],
 ]);
+const previewOrigin =
+  /^https:\/\/duanfq-admin-staging-[a-z0-9]{6,32}\.edgeone\.run$/;
 
 function denied() {
   return new Response(null, {
@@ -26,7 +28,9 @@ function denied() {
 }
 
 function attestedOrigin(request, key, expires) {
-  const origin = new URL(request.url).origin;
+  const origin =
+    request.headers.get("x-portal-stage-expected-origin") ??
+    new URL(request.url).origin;
   const proof = request.headers.get("x-portal-stage-origin-proof");
   // Deployment-specific hosts are allocated only after upload. The operator
   // must attest the exact origin obtained from the authenticated control plane.
@@ -34,6 +38,7 @@ function attestedOrigin(request, key, expires) {
   if (
     remaining <= 0 ||
     remaining > 30 * 60 * 1000 ||
+    !previewOrigin.test(origin) ||
     typeof key !== "string" ||
     !/^[a-f0-9]{64}$/.test(key) ||
     typeof proof !== "string" ||
@@ -160,7 +165,17 @@ export function createStageAdminGateway(
       env?.PORTAL_STAGE_ADMIN_ORIGIN_PROOF_KEY,
       expires,
     );
-    return trustedOrigin ? entry(trustedOrigin)(request) : denied();
+    if (!trustedOrigin) return denied();
+    const internal = new URL(request.url);
+    if (internal.origin === trustedOrigin) return entry(trustedOrigin)(request);
+    // Makers can reconstruct the Request with an internal HTTP origin.
+    // Only an operator proof over a pinned external Preview origin may
+    // restore that origin; client Origin and security headers remain intact.
+    const canonical = new URL(trustedOrigin);
+    canonical.pathname = internal.pathname;
+    canonical.search = internal.search;
+    canonical.hash = internal.hash;
+    return entry(trustedOrigin)(new Request(canonical, request));
   };
 }
 

@@ -222,3 +222,101 @@ test("Makers native Node 20: distinguish gateway closure from client Origin reje
   assert.equal((await wrongHash.json()).error.code, 404);
   assert.equal(fetches, 0);
 });
+
+test("Makers rewritten stage URL restores only the attested official origin", async () => {
+  const artifact = await buildMakersStageAdmin();
+  const load = (p) => import(pathToFileURL(join(artifact.out, p)).href);
+  const { createStageAdminGateway } = await load(
+    "cloud-functions/api/v1/admin/[[admin]].js",
+  );
+  const { hashPassword } = await load(
+    "cloud-functions/lib/stage-admin/auth.js",
+  );
+  const password = randomBytes(24).toString("base64url");
+  const key = randomBytes(32);
+  const env = {
+    PORTAL_STAGE_ADMIN_ENABLED: "1",
+    PORTAL_STAGE_ADMIN_EXPIRES_MS: String(Date.now() + 600_000),
+    PORTAL_STAGE_ADMIN_PASSWORD_HASH: await hashPassword(password),
+    PORTAL_STAGE_ADMIN_ORIGIN_PROOF_KEY: key.toString("hex"),
+    PORTAL_STAGE_DB_HOST: new URL(db).host,
+    DUANFQ_PG_URL: db + "/rest/v1/",
+    DUANFQ_PG_SECRET_KEY: "sk_" + randomBytes(24).toString("base64url"),
+  };
+  const signed = (value) =>
+    createHmac("sha256", key)
+      .update("portal-stage-admin-v1\n" + value)
+      .digest("hex");
+  const valid = {
+    origin,
+    "sec-fetch-site": "same-origin",
+    "content-type": "application/json",
+    "x-portal-stage-expected-origin": origin,
+    "x-portal-stage-origin-proof": signed(origin),
+  };
+  const internal = (headers) =>
+    new Request("http://127.0.0.1:8787" + route, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ username: "portal-stage-synthetic", password }),
+    });
+  let calls = 0;
+  const fetcher = async (url, opts) => {
+    calls++;
+    assert.match(url, /portal_stage_admin_(?:login_admit|session_issue)_v1$/);
+    assert.ok(!opts.body.includes(password));
+    return Response.json(true);
+  };
+  const handle = createStageAdminGateway(env, fetcher);
+  const notSigned = { ...valid };
+  delete notSigned["x-portal-stage-origin-proof"];
+  assert.equal((await handle(internal(notSigned))).status, 404);
+  const spoof = "https://duanfq-admin-staging-spoof42.edgeone.run";
+  assert.equal(
+    (
+      await handle(
+        internal({
+          ...valid,
+          "x-portal-stage-expected-origin": spoof,
+          "x-forwarded-host": new URL(spoof).host,
+        }),
+      )
+    ).status,
+    404,
+  );
+  const foreign = "https://duanap.cn";
+  assert.equal(
+    (
+      await handle(
+        internal({
+          ...valid,
+          origin: foreign,
+          "x-portal-stage-expected-origin": foreign,
+          "x-portal-stage-origin-proof": signed(foreign),
+        }),
+      )
+    ).status,
+    404,
+  );
+  const expire = {
+    ...env,
+    PORTAL_STAGE_ADMIN_EXPIRES_MS: String(Date.now() - 1000),
+  };
+  assert.equal(
+    (await createStageAdminGateway(expire, fetcher)(internal(valid))).status,
+    404,
+  );
+  assert.equal(
+    (await handle(internal({ ...valid, origin: "https://other.example.test" })))
+      .status,
+    403,
+  );
+  assert.equal(calls, 0);
+  const loggedIn = await handle(internal(valid));
+  assert.equal(loggedIn.status, 200);
+  assert.match(
+    loggedIn.headers.get("set-cookie"),
+    /^__Host-portal_session=.*; Secure; HttpOnly; SameSite=Strict;/,
+  );
+  assert.equal(calls, 2);
+});

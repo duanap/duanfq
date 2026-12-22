@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
@@ -117,9 +117,13 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
   );
   const password = randomBytes(24).toString("base64url");
   const key = "sk_" + randomBytes(24).toString("base64url");
+  const signingKey = randomBytes(32);
+  const proof = createHmac("sha256", signingKey)
+    .update("portal-stage-admin-v1\n" + stage)
+    .digest("hex");
   const env = {
     PORTAL_STAGE_ADMIN_ENABLED: "1",
-    PORTAL_STAGE_ADMIN_ORIGIN: stage,
+    PORTAL_STAGE_ADMIN_ORIGIN_PROOF_KEY: signingKey.toString("hex"),
     PORTAL_STAGE_ADMIN_EXPIRES_MS: String(Date.now() + 600000),
     PORTAL_STAGE_ADMIN_PASSWORD_HASH: await hashPassword(password),
     PORTAL_STAGE_DB_HOST: new URL(fakeDb).host,
@@ -169,7 +173,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
         ? Buffer.concat(chunks).toString("utf8")
         : undefined;
       const got = await gateway(
-        new Request(stage + req.url, {
+        new Request("http://makers-internal.invalid" + req.url, {
           method: req.method,
           headers: req.headers,
           body,
@@ -198,6 +202,8 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
       method,
       headers: {
         origin: stage,
+        "x-portal-stage-expected-origin": stage,
+        "x-portal-stage-origin-proof": proof,
         "sec-fetch-site": "same-origin",
         "content-type": "application/json",
         ...headers,
