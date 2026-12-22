@@ -56,12 +56,12 @@ test("真实严格 Astro 预览同源读取 PostgreSQL 已审核评论，浏览�
   }
   await pg.exec(
     "INSERT INTO published SELECT id,kind,slug,title,markdown,revision,updated_at FROM documents;"
-    + "INSERT INTO comments(document_id,nickname,text,contact,state,pinned,administrator,created_at) "
-    + "SELECT 7600011,'合成访客','公开第 '||s||' 条','non-public@example.test','approved',0,0,100+s FROM generate_series(1,21) s;"
-    + "INSERT INTO comments(document_id,nickname,text,contact,state,pinned,administrator,created_at) VALUES "
-    + "(7600011,'内部夹具','绝不展示待审正文','private@example.test','pending',1,0,200),"
-    + "(7600011,'合成访客','<strong>纯文本检查</strong>',NULL,'approved',1,0,201),"
-    + "(7600012,'内部夹具','隐藏的动态评论',NULL,'hidden',0,0,300); RESET search_path;",
+    + "INSERT INTO comments(id,document_id,nickname,text,contact,state,pinned,administrator,created_at) "
+    + "SELECT s,7600011,'合成访客','公开第 '||s||' 条','non-public@example.test','approved',0,0,100+s FROM generate_series(1,21) s;"
+    + "INSERT INTO comments(id,document_id,nickname,text,contact,state,pinned,administrator,created_at) VALUES "
+    + "(22,7600011,'内部夹具','绝不展示待审正文','private@example.test','pending',1,0,200),"
+    + "(23,7600011,'合成访客','<strong>纯文本检查</strong>',NULL,'approved',1,0,201),"
+    + "(24,7600012,'内部夹具','隐藏的动态评论',NULL,'hidden',0,0,300); RESET search_path;",
   );
   const projection = (await pg.query(
     "SELECT document_id::text id,kind,slug,title,markdown,revision,published_at::text "
