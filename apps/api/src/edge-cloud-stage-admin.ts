@@ -19,6 +19,8 @@ const stageActor = 7600001;
 export const stageDraftsRpc = "portal_stage_draft_status_v1";
 export const stageRestoreRpc = "portal_stage_restore_revision_v1";
 export const stageHistoryRpc = "portal_stage_revision_history_v1";
+export const stageDraftReadRpc = "portal_stage_draft_read_v1";
+export const stageDraftEditRpc = "portal_stage_draft_edit_v1";
 
 const drafts = [
   { id: "7600011", kind: "post", slug: "portal-stage-blog-first" },
@@ -63,6 +65,7 @@ const stageHost =
   /^https:\/\/(?:duanfq-admin-staging|duanfq-runtime-diagnostic)-[a-z0-9]{6,32}\.edgeone\.run$/;
 const stageRestorePath =
   /^\/api\/v1\/admin\/content\/(7600011|7600012)\/restore$/;
+const stageDraftPath = /^\/api\/v1\/admin\/content\/(7600011|7600012)$/;
 const stageHistoryPath =
   /^\/api\/v1\/admin\/content\/(7600011|7600012)\/revisions$/;
 const stagePublicationPath =
@@ -77,6 +80,7 @@ interface StageOptions {
   /** Off for old migrations; may only be opened for the synthetic fixture. */
   readonly enableSyntheticWithdrawal?: boolean;
   readonly enableSyntheticRestore?: boolean;
+  readonly enableSyntheticDraft?: boolean;
   // The platform binding supplies the service-only client, never a browser value.
   readonly client: {
     rpc(
@@ -289,6 +293,134 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
     }
   }
 
+  async function draft(request: Request, id: string, at: number) {
+    if (options?.enableSyntheticDraft !== true) return hidden();
+    if (request.method !== "GET" && request.method !== "PATCH")
+      return failure(405, "请求方法不支持", { Allow: "GET, PATCH" });
+    try {
+      const fixture = drafts.find((entry) => entry.id === id);
+      if (!fixture) return hidden();
+      const edit = request.method === "PATCH";
+      const { administratorId } = edit
+        ? await gate.authorizeMutation(request)
+        : await gate.authorizeRead(request);
+      const base = { p_actor: administratorId, p_id: Number(id) };
+      let expected: number | undefined;
+      let args: Readonly<Record<string, string | number>> = base;
+      if (edit) {
+        if (
+          request.headers
+            .get("content-type")
+            ?.split(";")[0]
+            ?.trim()
+            .toLowerCase() !== "application/json"
+        )
+          return failure(415, "草稿请求须使用 JSON");
+        let value: unknown;
+        try {
+          value = await boundedHttpJson(request, 3072);
+        } catch (error) {
+          return error instanceof HttpBodyTooLarge
+            ? failure(413, "草稿请求过大")
+            : failure(400, "草稿数据无效");
+        }
+        if (
+          !value ||
+          typeof value !== "object" ||
+          Object.keys(value).length !== 4 ||
+          !("slug" in value) ||
+          value.slug !== fixture.slug ||
+          !("title" in value) ||
+          typeof value.title !== "string" ||
+          !/^Synthetic [ -~]{1,118}$/.test(value.title) ||
+          !("markdown" in value) ||
+          typeof value.markdown !== "string" ||
+          !/^Synthetic [ -~]{1,1014}$/.test(value.markdown) ||
+          !("revision" in value) ||
+          typeof value.revision !== "number" ||
+          !Number.isSafeInteger(value.revision) ||
+          value.revision < 1 ||
+          value.revision >= Number.MAX_SAFE_INTEGER
+        )
+          return failure(400, "只接受固定合成稿、合成英文内容和当前修订");
+        expected = value.revision + 1;
+        args = {
+          ...base,
+          p_expected_revision: value.revision,
+          p_title: value.title,
+          p_markdown: value.markdown,
+          p_now: at,
+        };
+      }
+      const reply = await client.rpc(
+        edit ? stageDraftEditRpc : stageDraftReadRpc,
+        args,
+      );
+      if (
+        !reply ||
+        typeof reply !== "object" ||
+        !("error" in reply) ||
+        !("data" in reply)
+      )
+        return offline();
+      if (
+        reply.data === null &&
+        reply.error &&
+        typeof reply.error === "object" &&
+        "code" in reply.error
+      ) {
+        if (reply.error.code === "P7101") return failure(404, "内容不存在");
+        if (reply.error.code === "P7102")
+          return failure(409, "内容已更新，请重新载入");
+      }
+      if (
+        reply.error !== null ||
+        !Array.isArray(reply.data) ||
+        reply.data.length !== 1
+      )
+        return offline();
+      const row = reply.data[0];
+      if (
+        !row ||
+        typeof row !== "object" ||
+        Object.keys(row).length !== 7 ||
+        row.id !== id ||
+        row.kind !== fixture.kind ||
+        row.slug !== fixture.slug ||
+        typeof row.title !== "string" ||
+        !/^Synthetic [ -~]{1,118}$/.test(row.title) ||
+        typeof row.markdown !== "string" ||
+        !/^Synthetic [ -~]{1,1014}$/.test(row.markdown)
+      )
+        return offline();
+      const revision = revisionOf(row.revision);
+      const updatedAt = revisionOf(row.updated_at);
+      if (
+        edit &&
+        (revision !== expected ||
+          updatedAt !== at ||
+          row.title !== args.p_title ||
+          row.markdown !== args.p_markdown)
+      )
+        return offline();
+      return result(200, {
+        data: {
+          id: Number(id),
+          kind: row.kind,
+          slug: row.slug,
+          title: row.title,
+          markdown: row.markdown,
+          revision,
+          updatedAt,
+        },
+      });
+    } catch (error) {
+      if (error instanceof WebSessionError)
+        return failure(error.status, error.message);
+      return offline();
+    }
+  }
+
   async function history(request: Request, id: string) {
     if (options?.enableSyntheticRestore !== true) return hidden();
     try {
@@ -362,6 +494,8 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
     if (stagePublicationPath.test(url.pathname)) return publish(request);
     const restorePath = stageRestorePath.exec(url.pathname);
     if (restorePath) return restore(request, restorePath[1]!, at);
+    const draftPath = stageDraftPath.exec(url.pathname);
+    if (draftPath) return draft(request, draftPath[1]!, at);
     const historyPath = stageHistoryPath.exec(url.pathname);
     if (historyPath) return history(request, historyPath[1]!);
     if (url.pathname === "/api/v1/admin/staging/draft-status") {

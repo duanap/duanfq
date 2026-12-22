@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import {
   makersManagedStageDraftStatusSql,
+  makersManagedStageDraftEditSql,
   makersManagedStageSql,
   makersManagedStageWithdrawSql,
   makersManagedStageRestoreSql,
@@ -68,6 +69,16 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
     /CREATE\s+SCHEMA|SECURITY\s+DEFINER|portal_migration_v1/i,
   );
   await pg.exec(historyInstall);
+  const editInstall = makersManagedStageDraftEditSql();
+  assert.ok(Buffer.byteLength(editInstall) <= 10000);
+  assert.doesNotMatch(
+    editInstall,
+    /CREATE\s+SCHEMA|SECURITY\s+DEFINER|portal_migration_v1/i,
+  );
+  await pg.exec(editInstall);
+  const readDraft = "SELECT * FROM public.portal_stage_draft_read_v1($1,$2)";
+  const editDraft =
+    "SELECT * FROM public.portal_stage_draft_edit_v1($1,$2,$3,$4,$5,$6)";
   const history =
     "SELECT * FROM public.portal_stage_revision_history_v1($1,$2)";
   const restore =
@@ -86,6 +97,20 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
       { code: "42501" },
     );
     await assert.rejects(pg.query(status), { code: "42501" });
+    await assert.rejects(pg.query(readDraft, [7600011, 7600001]), {
+      code: "42501",
+    });
+    await assert.rejects(
+      pg.query(editDraft, [
+        7600011,
+        1,
+        "Synthetic draft",
+        "Synthetic new body.",
+        7600001,
+        1788000003000,
+      ]),
+      { code: "42501" },
+    );
     await assert.rejects(pg.query(history, [7600011, 7600001]), {
       code: "42501",
     });
@@ -159,5 +184,18 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
       (r) => Object.keys(r).sort().join() === "created_at,revision,title",
     ),
   );
+  assert.equal(
+    (await pg.query(readDraft, [7600012, 7600001])).rows[0].revision,
+    "1",
+  );
+  const edited = await pg.query(editDraft, [
+    7600012,
+    1,
+    "Synthetic draft",
+    "Synthetic new unchanged public body.",
+    7600001,
+    1788000003000,
+  ]);
+  assert.equal(edited.rows[0].revision, "2");
   assert.deepEqual(await revisions(), ["1", "1"]);
 });

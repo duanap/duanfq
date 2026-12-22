@@ -2,6 +2,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   createCloudStageAdminEntry,
   stageDraftsRpc,
+  stageDraftReadRpc,
+  stageDraftEditRpc,
   stageHistoryRpc,
   stageRestoreRpc,
 } from "../../../lib/stage-admin/edge-cloud-stage-admin.js";
@@ -11,6 +13,18 @@ import { makersStageWithdrawRpc } from "../../../lib/stage-admin/makers-publish.
 const allowedRpc = new Map([
   [makersStageWithdrawRpc, ["p_actor", "p_expected_revision", "p_id", "p_now"]],
   [stageDraftsRpc, []],
+  [stageDraftReadRpc, ["p_actor", "p_id"]],
+  [
+    stageDraftEditRpc,
+    [
+      "p_actor",
+      "p_expected_revision",
+      "p_id",
+      "p_markdown",
+      "p_now",
+      "p_title",
+    ],
+  ],
   [stageHistoryRpc, ["p_actor", "p_id"]],
   [
     stageRestoreRpc,
@@ -134,6 +148,7 @@ export function createStageAdminGateway(
       passwordHash: env.PORTAL_STAGE_ADMIN_PASSWORD_HASH,
       enableSyntheticWithdrawal: env.PORTAL_STAGE_WITHDRAW_ENABLED === "1",
       enableSyntheticRestore: env.PORTAL_STAGE_RESTORE_ENABLED === "1",
+      enableSyntheticDraft: env.PORTAL_STAGE_DRAFT_ENABLED === "1",
       client: {
         async rpc(name, args) {
           const permitted = allowedRpc.get(name);

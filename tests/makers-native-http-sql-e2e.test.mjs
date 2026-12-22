@@ -25,6 +25,15 @@ const map = {
   portal_admin_session_find_v1: ["p_digest", "p_now"],
   portal_admin_session_revoke_v1: ["p_digest"],
   portal_stage_revision_history_v1: ["p_id", "p_actor"],
+  portal_stage_draft_read_v1: ["p_id", "p_actor"],
+  portal_stage_draft_edit_v1: [
+    "p_id",
+    "p_expected_revision",
+    "p_title",
+    "p_markdown",
+    "p_actor",
+    "p_now",
+  ],
   portal_stage_restore_revision_v1: [
     "p_id",
     "p_expected_revision",
@@ -69,6 +78,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     "makers-stage-draft-status-v1.sql",
     "makers-stage-withdraw-v1.sql",
     "makers-stage-restore-v1.sql",
+    "makers-stage-draft-edit-v1.sql",
   ])
     await pg.exec(await sq(sql));
   await pg.exec(
@@ -168,6 +178,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     PORTAL_STAGE_ADMIN_ENABLED: "1",
     PORTAL_STAGE_WITHDRAW_ENABLED: "1",
     PORTAL_STAGE_RESTORE_ENABLED: "1",
+    PORTAL_STAGE_DRAFT_ENABLED: "1",
     PORTAL_STAGE_ADMIN_ORIGIN_PROOF_KEY: signingKey.toString("hex"),
     PORTAL_STAGE_ADMIN_EXPIRES_MS: String(Date.now() + 600000),
     PORTAL_STAGE_ADMIN_PASSWORD_HASH: await hashPassword(password),
@@ -199,7 +210,9 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
           name === "portal_admin_session_find_v1" ||
           name === "portal_stage_draft_status_v1" ||
           name === "portal_stage_restore_revision_v1" ||
-          name === "portal_stage_revision_history_v1";
+          name === "portal_stage_revision_history_v1" ||
+          name === "portal_stage_draft_read_v1" ||
+          name === "portal_stage_draft_edit_v1";
         const statement = rowsResult
           ? "SELECT * FROM " + call
           : "SELECT " + call + " AS value";
@@ -214,7 +227,9 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
         name === "portal_admin_session_find_v1" ||
           name === "portal_stage_draft_status_v1" ||
           name === "portal_stage_restore_revision_v1" ||
-          name === "portal_stage_revision_history_v1"
+          name === "portal_stage_revision_history_v1" ||
+          name === "portal_stage_draft_read_v1" ||
+          name === "portal_stage_draft_edit_v1"
           ? rows
           : rows[0].value,
       );
@@ -607,6 +622,82 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
       )
     ).rows[0].n,
     1,
+  );
+  assert.deepEqual(await projection(), lastPublic);
+  const draftPath = "/content/7600011";
+  const editBody = {
+    revision: 4,
+    slug: "portal-stage-blog-first",
+    title: "Synthetic draft edit",
+    markdown: "Synthetic unsent edit.",
+  };
+  assert.equal((await call(draftPath)).status, 401);
+  assert.equal(
+    (
+      await call(draftPath, "GET", undefined, {
+        ...cookie,
+        origin: "https://duanap.cn",
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await call(draftPath, "PATCH", editBody, cookie)).status, 403);
+  assert.equal(
+    (
+      await call(
+        draftPath,
+        "PATCH",
+        { ...editBody, slug: "other-draft" },
+        authorized,
+      )
+    ).status,
+    400,
+  );
+  assert.ok(
+    !traced.includes("portal_stage_draft_read_v1") &&
+      !traced.includes("portal_stage_draft_edit_v1"),
+  );
+  gateway = createStageAdminGateway(
+    { ...env, PORTAL_STAGE_DRAFT_ENABLED: "0" },
+    rpcTransport,
+  );
+  assert.equal((await call(draftPath, "GET", undefined, cookie)).status, 404);
+  gateway = createStageAdminGateway(env, rpcTransport);
+  const prior = (await (await call(draftPath, "GET", undefined, cookie)).json())
+    .data;
+  assert.equal(prior.revision, 4);
+  assert.equal(prior.markdown, "Synthetic historical body.");
+  const edited = await Promise.all([
+    call(draftPath, "PATCH", editBody, authorized),
+    call(draftPath, "PATCH", editBody, authorized),
+  ]);
+  assert.deepEqual(edited.map((reply) => reply.status).sort(), [200, 409]);
+  const newDraft = (await edited.find((reply) => reply.ok).json()).data;
+  assert.equal(newDraft.revision, 5);
+  assert.equal(newDraft.markdown, editBody.markdown);
+  assert.deepEqual(
+    (await (await call(draftPath, "GET", undefined, cookie)).json()).data,
+    newDraft,
+  );
+  assert.equal(
+    (
+      await pg.query(
+        "SELECT count(*)::int AS n FROM " +
+          n +
+          ".audit_events WHERE action='draft.update'",
+      )
+    ).rows[0].n,
+    1,
+  );
+  assert.equal(
+    (
+      await pg.query(
+        "SELECT markdown FROM " +
+          n +
+          ".revisions WHERE document_id=7600011 AND revision=5",
+      )
+    ).rows[0].markdown,
+    editBody.markdown,
   );
   assert.deepEqual(await projection(), lastPublic);
 
