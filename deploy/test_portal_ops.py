@@ -14,6 +14,8 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import urlopen
 
 import portal_ops as ops
 
@@ -220,6 +222,35 @@ class OpsTests(unittest.TestCase):
                     ops.swap(str(root), "candidate", unsafe, None)
         self.assertTrue(db.is_file())
         self.assertEqual(live.execute("SELECT count(*) FROM documents").fetchone()[0], 3)
+
+    @unittest.skipIf(os.name == "nt", "原子软链切换在 Debian/Linux 执行")
+    def test_first_activation_failure_keeps_site_unpublished(self):
+        root = self.path / "rehearsal"
+        ops.init(str(root))
+        for version in ("broken", "stable"):
+            src = fixture_static(self.path / version, version)
+            ops.release_stage(str(root), str(src), version)
+
+        with local_http(root / "current") as url:
+            with self.assertRaisesRegex(ops.OpsError, "没有可回滚的稳定版本"):
+                ops.swap(str(root), None, url, None)
+            with self.assertRaisesRegex(ops.OpsError, "已恢复原静态指针"):
+                ops.swap(str(root), "broken", url, url + "/health")
+            self.assertFalse(os.path.lexists(root / "current"))
+            self.assertFalse(os.path.lexists(root / "previous"))
+            self.assertFalse((root / ".release-lock").exists())
+            self.assertTrue((root / "releases/broken/index.html").is_file())
+            with self.assertRaises(HTTPError) as failed:
+                urlopen(url + "/" + ops.VERSION_FILE, timeout=3)
+            self.assertEqual(failed.exception.code, 404)
+            failed.exception.close()
+
+            self.assertEqual(
+                ops.swap(str(root), "stable", url, url + "/health"),
+                {"current": "stable", "previous": None},
+            )
+            self.assertEqual(ops.get_pointer(root, "current"), "stable")
+            self.assertIsNone(ops.get_pointer(root, "previous"))
 
 
 if __name__ == "__main__":
