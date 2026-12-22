@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 
+from blog_publish import unique_object
 from lifecycle_publish import (
     PRIVATE_INPUT_NAMES,
     ROOT,
@@ -27,6 +28,7 @@ from portal_release_archive import _static_allowed, save as save_archive
 from receipt_media import ORIGIN, IMAGE_PATH
 
 RECEIPT = "candidate-receipt.json"
+RECEIPT_MAX = 16 * 1024 * 1024
 NEEDED = {"index.html", "404.html", "works/index.html", "activity/moments/index.html",
           "activity/blog/index.html", "sitemap.xml"}
 METADATA = {"format", "mode", "sourceCommit", "schemaVersion", "contentRevision",
@@ -56,8 +58,9 @@ def public_manifest(data):
         raise PublishError("候选凭证只接受现有公开清单字段")
     values = data["snapshots"]
     if (
-        data["mode"] not in ("preview", "production") or data["format"] != 1
-        or data["schemaVersion"] != 5
+        data["mode"] not in ("preview", "production")
+        or type(data["format"]) is not int or data["format"] != 1
+        or type(data["schemaVersion"]) is not int or data["schemaVersion"] != 5
         or not isinstance(data["sourceCommit"], str) or not GIT.fullmatch(data["sourceCommit"])
         or not isinstance(data["builtAt"], str)
         or not isinstance(values, dict) or set(values) != set(SNAPSHOTS)
@@ -89,7 +92,7 @@ def public_files(site):
 def check_media(data, files):
     if (
         not isinstance(data, dict) or set(data) != {"format", "local", "permanent"}
-        or data["format"] != 1
+        or type(data["format"]) is not int or data["format"] != 1
         or any(not isinstance(data[name], list)
                or not all(isinstance(path, str) for path in data[name])
                or data[name] != sorted(set(data[name]))
@@ -119,9 +122,14 @@ def verify(directory):
     if sorted(node.name for node in item.iterdir()) != [RECEIPT, "site"]:
         raise PublishError("候选目录必须只含私有收据和静态产物")
     file = ops.existing(item / RECEIPT, directory=False)
-    if file.stat().st_size > 16 * 1024 * 1024:
+    with file.open("rb") as source:
+        raw = source.read(RECEIPT_MAX + 1)
+    if not 0 < len(raw) <= RECEIPT_MAX:
         raise PublishError("候选收据体积不合法")
-    report = json.loads(file.read_text(encoding="utf-8"))
+    try:
+        report = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+    except (ValueError, RecursionError):
+        raise PublishError("候选收据 JSON 格式不合法或字段重复") from None
     keys = {"candidate", "scope", "validation", "deploymentId", "previousLocal", "files", "format"}
     if isinstance(report, dict) and report.get("format") == 2:
         keys.add("mediaReferences")
@@ -131,7 +139,7 @@ def verify(directory):
         or report["scope"] != "local-candidate"
         or report["validation"] != "static-build-only"
         or report["deploymentId"] is not None
-        or report["format"] not in {1, 2}
+        or type(report["format"]) is not int or report["format"] not in {1, 2}
     ):
         raise PublishError("候选收据不符合本机静态构建范围")
     current = public_manifest(report["candidate"])

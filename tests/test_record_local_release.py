@@ -1,5 +1,7 @@
 """快速隔离凭证合同：不需要 Chromium，也不触发 Astro 大量重复构建。"""
+from contextlib import redirect_stderr
 from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -9,6 +11,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import record_local_release as release
+import portal_release_archive as release_archive
 
 SOURCE = "a" * 40
 
@@ -94,6 +97,66 @@ class CandidateRecordTests(unittest.TestCase):
         with self.assertRaisesRegex(release.PublishError, "不同构建模式"):
             self.save("preview-new", self.root/"old")
         self.assertFalse((self.root/"preview-new").exists())
+
+
+    def test_receipt_with_duplicate_object_fields_fails_closed(self):
+        self.save("old")
+        receipt = self.root / "old" / release.RECEIPT
+        original = receipt.read_text(encoding="utf-8")
+        for key, marker in (("format", '"format": 2'),
+                            ("index.html", '"index.html": {'),
+                            ("releaseId", '"releaseId": "old"')):
+            with self.subTest(key=key):
+                self.assertIn(marker, original)
+                receipt.write_text(original.replace(marker, f'"{key}": null, {marker}', 1),
+                                   encoding="utf-8")
+                with self.assertRaisesRegex(release.PublishError, "候选收据 JSON"):
+                    release.verify(self.root / "old")
+        store = self.root / "archive"
+        release_archive._init(store)
+        err = StringIO()
+        with redirect_stderr(err):
+            self.assertEqual(release.main(["archive", "--candidate", str(self.root / "old"),
+                                           "--root", str(store)]), 1)
+        self.assertIn("候选收据 JSON", err.getvalue())
+        self.assertNotIn("Traceback", err.getvalue())
+        self.assertFalse((store / "versions" / "old").exists())
+        with self.assertRaises(release.PublishError):
+            self.save("new", self.root / "old")
+        self.assertFalse((self.root / "new").exists())
+        receipt.write_text(original, encoding="utf-8")
+        self.assertEqual(release.verify(self.root / "old")["candidate"]["releaseId"], "old")
+
+    def test_receipt_version_fields_must_be_exact_integers(self):
+        self.save("old")
+        receipt = self.root / "old" / release.RECEIPT
+        original = receipt.read_text(encoding="utf-8")
+        edits = (("root", '"format": 2', '"format": 2.0'),
+                 ("metadata", '"format": 1', '"format": true'),
+                 ("schema", '"schemaVersion": 5', '"schemaVersion": 5.0'),
+                 ("media", '"mediaReferences": {\n    "format": 1',
+                  '"mediaReferences": {\n    "format": true'))
+        for label, before, after in edits:
+            with self.subTest(label=label):
+                self.assertIn(before, original)
+                receipt.write_text(original.replace(before, after, 1), encoding="utf-8")
+                with self.assertRaises(release.PublishError):
+                    release.verify(self.root / "old")
+
+    def test_unreadable_receipt_reports_storage_failure_without_content(self):
+        self.save("old")
+        directory = self.root / "old"
+        receipt = directory / release.RECEIPT
+        for data in (b'{"internal": "fixture-content-marker"', b'{"internal": "\xff"}',
+                     b"[" * 2000 + b"]" * 2000):
+            with self.subTest(size=len(data)):
+                receipt.write_bytes(data)
+                err = StringIO()
+                with redirect_stderr(err):
+                    self.assertEqual(release.main(["verify", "--candidate", str(directory)]), 1)
+                self.assertRegex(err.getvalue(), "候选收据 JSON|候选收据不符合")
+                self.assertNotIn("fixture-content-marker", err.getvalue())
+                self.assertNotIn("Traceback", err.getvalue())
 
 
     def test_archive_uses_receipt_identity_and_existing_withdrawal_policy(self):
