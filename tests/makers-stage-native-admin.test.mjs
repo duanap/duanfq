@@ -319,4 +319,30 @@ test("Makers rewritten stage URL restores only the attested official origin", as
     /^__Host-portal_session=.*; Secure; HttpOnly; SameSite=Strict;/,
   );
   assert.equal(calls, 2);
+
+  // Runtime Request-like objects need not expose Node's RequestInit.duplex.
+  const actual = internal(valid);
+  const runtimeShape = {
+    get url() {
+      return actual.url;
+    },
+    get method() {
+      return actual.method;
+    },
+    get headers() {
+      return actual.headers;
+    },
+    get body() {
+      return actual.body;
+    },
+  };
+  assert.equal((await handle(runtimeShape)).status, 200);
+  assert.equal(calls, 4);
+  const tooLarge = new Request(actual.url, {
+    method: "POST",
+    headers: valid,
+    body: "x".repeat(1025),
+  });
+  assert.equal((await handle(tooLarge)).status, 400);
+  assert.equal(calls, 4);
 });

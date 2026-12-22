@@ -175,7 +175,16 @@ export function createStageAdminGateway(
     canonical.pathname = internal.pathname;
     canonical.search = internal.search;
     canonical.hash = internal.hash;
-    return entry(trustedOrigin)(new Request(canonical, request));
+    // The request-shaped object supplied by the runtime can differ from
+    // Node's RequestInit. Do not clone or reconstruct its body stream.
+    const preserved = new Proxy(request, {
+      get(target, property) {
+        if (property === "url") return canonical.href;
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    return entry(trustedOrigin)(preserved);
   };
 }
 
