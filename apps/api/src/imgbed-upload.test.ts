@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import test from "node:test";
-import { createImgbedUploader, ImgbedUploadError } from "./imgbed-upload.ts";
+import {
+  createImgbedUploader,
+  createVerifiedImgbedUploader,
+  ImgbedUploadError,
+} from "./imgbed-upload.ts";
 
 const origin = "https://imgbed.example.test";
 const endpoint = origin + "/api/upload/picgo";
@@ -225,4 +229,137 @@ test("上游超时/故障不重试；错误详细内容不向调用者传播", a
   } finally {
     clearTimeout(keepAlive);
   }
+});
+
+test("上传后无凭据读回同一字节才交付永久引用", async () => {
+  const owned = Uint8Array.from(data);
+  const expected = Uint8Array.from(data);
+  const requests: string[] = [];
+  const send = createVerifiedImgbedUploader({
+    origin,
+    uploadToken,
+    fetch: async (target, request) => {
+      requests.push(request?.method ?? "");
+      if (request?.method === "POST") {
+        assert.equal(target, endpoint);
+        const part = (request.body as FormData).get("file");
+        assert.ok(part instanceof File);
+        assert.deepEqual(new Uint8Array(await part.arrayBuffer()), expected);
+        owned.fill(0);
+        return reply([url]);
+      }
+      assert.equal(target, url);
+      const headers = new Headers(request?.headers);
+      assert.equal(headers.get("accept"), "image/png");
+      assert.equal(headers.get("authorization"), null);
+      assert.equal(headers.get("cookie"), null);
+      assert.equal(headers.get("idempotency-key"), null);
+      assert.equal(request?.redirect, "error");
+      assert.equal(request?.credentials, "omit");
+      assert.equal(request?.cache, "no-store");
+      assert.ok(request?.signal);
+      const chunks = new ReadableStream({
+        start(controller) {
+          controller.enqueue(expected.subarray(0, 10));
+          controller.enqueue(expected.subarray(10));
+          controller.close();
+        },
+      });
+      return new Response(chunks, { headers: { "content-type": "Image/PNG" } });
+    },
+  });
+  assert.deepEqual(await send({ ...input, data: owned }), {
+    kind: "imgbed_main",
+    url,
+  });
+  assert.deepEqual(requests, ["POST", "GET"]);
+});
+
+test("永久链接读回遇到私有、部分、超界、错类型或不同字节时不生成引用", async () => {
+  const png = { "content-type": "image/png" };
+  for (const makeReply of [
+    () => new Response("not authorized", { status: 401 }),
+    () => new Response(Uint8Array.from(data), { status: 206, headers: png }),
+    () =>
+      new Response(Uint8Array.from(data), {
+        headers: { "content-type": "image/jpeg" },
+      }),
+    () =>
+      new Response(Uint8Array.from(data), {
+        headers: { ...png, "content-encoding": "gzip" },
+      }),
+    () =>
+      new Response(Uint8Array.from(data), {
+        headers: { ...png, "content-length": "9999" },
+      }),
+    () => new Response(Uint8Array.from(data).subarray(1), { headers: png }),
+    () => new Response(new Uint8Array(data.length), { headers: png }),
+    () => {
+      throw new Error(uploadToken);
+    },
+  ]) {
+    const requests: string[] = [];
+    const send = createVerifiedImgbedUploader({
+      origin,
+      uploadToken,
+      fetch: async (_target, request) => {
+        requests.push(request?.method ?? "");
+        return request?.method === "POST" ? reply([url]) : makeReply();
+      },
+    });
+    await assert.rejects(
+      send(input),
+      (error: unknown) =>
+        error instanceof ImgbedUploadError &&
+        error.code === "read_unconfirmed" &&
+        !error.message.includes(url) &&
+        !error.message.includes(uploadToken),
+    );
+    assert.deepEqual(requests, ["POST", "GET"]);
+  }
+});
+
+test("只允许上传校验过的主图读回，上游失败或旧链接不发送任何 GET", async () => {
+  for (const [result, code] of [
+    [() => new Response(null, { status: 405 }), "write_unavailable"],
+    [() => reply([origin + "/api/img/demo.png"]), "legacy_link"],
+    [() => reply(["https://other.example.test" + path]), "invalid_response"],
+  ] as const) {
+    const calls: string[] = [];
+    const send = createVerifiedImgbedUploader({
+      origin,
+      uploadToken,
+      fetch: async (_target, request) => {
+        calls.push(request?.method ?? "");
+        return result();
+      },
+    });
+    await assert.rejects(send(input), status(code));
+    assert.deepEqual(calls, ["POST"]);
+  }
+});
+
+test("超出预期字节的原图流立即关闭，不进行第二次读回", async () => {
+  let cancelled = false;
+  let reads = 0;
+  const send = createVerifiedImgbedUploader({
+    origin,
+    uploadToken,
+    fetch: async (_target, request) => {
+      if (request?.method === "POST") return reply([url]);
+      reads++;
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(data.length + 1));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      return new Response(stream, { headers: { "content-type": "image/png" } });
+    },
+  });
+  await assert.rejects(send(input), status("read_unconfirmed"));
+  assert.equal(reads, 1);
+  assert.equal(cancelled, true);
 });

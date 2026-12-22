@@ -17,7 +17,8 @@ type UploadCode =
   | "idempotency_conflict"
   | "temporary_failure"
   | "legacy_link"
-  | "invalid_response";
+  | "invalid_response"
+  | "read_unconfirmed";
 const messages: Record<UploadCode, string> = {
   invalid_input: "图片类型、体积或上传操作编号不符合图床要求。",
   write_unavailable: "当前图床未开放上传或无上传权限。",
@@ -25,6 +26,8 @@ const messages: Record<UploadCode, string> = {
   temporary_failure: "图床未确认上传结果，未重试或切换到其他存储。",
   legacy_link: "图床返回了旧式图片链接，本次未创建永久引用。",
   invalid_response: "图床未返回白名单内的永久主图链接。",
+  read_unconfirmed:
+    "图床可能已收到图片，但未验证原图读回。未生成引用，不能盲目重传。",
 };
 
 export class ImgbedUploadError extends Error {
@@ -210,6 +213,87 @@ export function createImgbedUploader(options: ImgbedUploadOptions) {
     } catch (error) {
       if (error instanceof ImgbedUploadError) throw error;
       throw new ImgbedUploadError("temporary_failure");
+    }
+  };
+}
+
+/** A public reference is usable only if the exact uploaded image can be read back without a session. */
+export function createVerifiedImgbedUploader(options: ImgbedUploadOptions) {
+  const upload = createImgbedUploader(options);
+  const request = options.fetch ?? fetch;
+  const timeoutMs = options.timeoutMs ?? 15_000;
+
+  return async (input: SanitizedImgbedInput): Promise<ImgbedReference> => {
+    if (
+      !(input.data instanceof Uint8Array) ||
+      !input.data.byteLength ||
+      input.data.byteLength > maxImageBytes
+    ) {
+      throw new ImgbedUploadError("invalid_input");
+    }
+    // Use a single bounded snapshot even if the caller mutates its input during the upload.
+    const submitted = { ...input, data: Uint8Array.from(input.data) };
+    const reference = await upload(submitted);
+    try {
+      const response = await request(reference.url, {
+        method: "GET",
+        headers: { Accept: submitted.mime },
+        redirect: "error",
+        credentials: "omit",
+        cache: "no-store",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const type = response.headers
+        .get("content-type")
+        ?.split(";")[0]
+        ?.trim()
+        .toLowerCase();
+      const encoding = response.headers
+        .get("content-encoding")
+        ?.trim()
+        .toLowerCase();
+      const length = response.headers.get("content-length");
+      if (
+        response.status !== 200 ||
+        response.redirected ||
+        !response.body ||
+        type !== submitted.mime ||
+        (encoding !== undefined && encoding !== "identity") ||
+        (length !== null &&
+          (!/^\d+$/.test(length) ||
+            Number(length) !== submitted.data.byteLength))
+      ) {
+        void response.body?.cancel().catch(() => {});
+        throw new ImgbedUploadError("read_unconfirmed");
+      }
+
+      const reader = response.body.getReader();
+      let offset = 0;
+      try {
+        for (;;) {
+          const next = await reader.read();
+          if (next.done) break;
+          if (
+            next.value.byteLength > submitted.data.byteLength - offset ||
+            !next.value.every(
+              (byte, index) => byte === submitted.data[offset + index],
+            )
+          ) {
+            void reader.cancel().catch(() => {});
+            throw new ImgbedUploadError("read_unconfirmed");
+          }
+          offset += next.value.byteLength;
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      if (offset !== submitted.data.byteLength) {
+        throw new ImgbedUploadError("read_unconfirmed");
+      }
+      return reference;
+    } catch {
+      // The upload may have committed upstream. Do not expose its URL, replay, or try a fallback.
+      throw new ImgbedUploadError("read_unconfirmed");
     }
   };
 }
