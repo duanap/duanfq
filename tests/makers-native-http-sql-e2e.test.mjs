@@ -132,7 +132,8 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
   };
   const traced = [];
   // This shim models only PostgREST transport/result encoding. It never supplies business results.
-  const gateway = createStageAdminGateway(env, async (url, init) => {
+  let sessionReadUnavailable = false;
+  const rpcTransport = async (url, init) => {
     const name = url.slice((fakeDb + "/rest/v1/rpc/").length);
     assert.equal(url, fakeDb + "/rest/v1/rpc/" + name);
     assert.ok(Object.hasOwn(map, name));
@@ -140,6 +141,8 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     const args = JSON.parse(init.body);
     assert.deepEqual(Object.keys(args).sort(), [...map[name]].sort());
     traced.push(name);
+    if (sessionReadUnavailable && name === "portal_admin_session_find_v1")
+      return new Response(null, { status: 503 });
     try {
       const rows = await pg.transaction(async (sql) => {
         await sql.exec("SET LOCAL ROLE service_role");
@@ -164,7 +167,8 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     } catch (error) {
       return Response.json({ code: error.code ?? "XX000" }, { status: 400 });
     }
-  });
+  };
+  let gateway = createStageAdminGateway(env, rpcTransport);
   const server = createServer(async (req, res) => {
     try {
       const chunks = [];
@@ -217,7 +221,15 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
   });
   assert.equal(signed.status, 200);
   const pair = signed.headers.get("set-cookie").split(";")[0];
-  assert.match(signed.headers.get("set-cookie"), /HttpOnly/);
+  const cookieHeader = signed.headers.get("set-cookie");
+  for (const attribute of [
+    /HttpOnly/i,
+    /Secure/i,
+    /SameSite=Strict/i,
+    /Path=\//i,
+  ])
+    assert.match(cookieHeader, attribute);
+  assert.doesNotMatch(cookieHeader, /(?:^|;)\s*Domain=/i);
   const {
     data: { csrf },
   } = await signed.json();
@@ -236,7 +248,24 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
   const cookie = { cookie: pair };
   const authorized = { ...cookie, "x-csrf-token": csrf };
   assert.equal((await call("/session", "GET", undefined, cookie)).status, 200);
+  // Replace the gateway instance; only the same database and stored cookie retain state.
+  gateway = createStageAdminGateway({ ...env }, rpcTransport);
+  const refreshed = await call("/session", "GET", undefined, cookie);
+  assert.equal(refreshed.status, 200);
+  assert.equal((await refreshed.json()).data.csrf, csrf);
+  assert.equal((await call("/session")).status, 401);
   assert.equal((await publish(7600011, cookie)).status, 403);
+  sessionReadUnavailable = true;
+  const beforeUnavailable = traced.filter(
+    (name) => name === "portal_publish_document_v1",
+  ).length;
+  const beforeUnavailableResponse = await publish(7600011, authorized);
+  assert.equal(beforeUnavailableResponse.status, 503);
+  assert.equal(
+    traced.filter((name) => name === "portal_publish_document_v1").length,
+    beforeUnavailable,
+  );
+  sessionReadUnavailable = false;
   assert.notEqual((await publish(7600011, authorized, 2)).status, 204);
   assert.deepEqual(await projection(), []);
   for (const id of [7600011, 7600012]) {
@@ -281,6 +310,40 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
       )
     ).rows[0].n,
     0,
+  );
+  const again = await call("/login", "POST", {
+    username: "portal-stage-synthetic",
+    password,
+  });
+  assert.equal(again.status, 200);
+  const expiredCookie = again.headers.get("set-cookie").split(";")[0];
+  const expiredCsrf = (await again.json()).data.csrf;
+  const now = Date.now();
+  // Backdate this synthetic row in the in-memory database only; retain the TTL check.
+  await pg.query(
+    "UPDATE public.portal_stage_sessions_v1 SET issued_at=$1, expires_at=$2 WHERE token_digest=$3",
+    [now - 901000, now - 1000, tokenDigest(expiredCookie.split("=")[1])],
+  );
+  assert.equal(
+    (await call("/session", "GET", undefined, { cookie: expiredCookie }))
+      .status,
+    401,
+  );
+  const beforeExpired = traced.filter(
+    (name) => name === "portal_publish_document_v1",
+  ).length;
+  assert.equal(
+    (
+      await publish(7600011, {
+        cookie: expiredCookie,
+        "x-csrf-token": expiredCsrf,
+      })
+    ).status,
+    401,
+  );
+  assert.equal(
+    traced.filter((name) => name === "portal_publish_document_v1").length,
+    beforeExpired,
   );
   assert.ok(Object.keys(map).every((name) => traced.includes(name)));
   if (process.env.PORTAL_SYNTHETIC_PROJECTION_OUT)
