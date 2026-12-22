@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { createReadOnlyDiagnostic } from "../staging/makers-admin-diagnostic/cloud-functions/api/v1/staging/runtime-shape.js";
 
 const endpoint = "/api/v1/staging/runtime-shape";
-const host = "https://duanfq-admin-staging-example1.edgeone.run";
+const host = "https://duanfq-runtime-diagnostic-example1.edgeone.run";
 const pg = "makers-example1.ap-guangzhou.pg.edgeone.site";
 const clock = 1797840000000;
 const key = randomBytes(32).toString("hex");

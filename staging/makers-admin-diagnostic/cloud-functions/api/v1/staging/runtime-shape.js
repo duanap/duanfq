@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 const route = "/api/v1/staging/runtime-shape";
 const platformHost =
-  /^https:\/\/duanfq-admin-staging-[a-z0-9]{6,32}\.edgeone\.run$/;
+  /^https:\/\/(?:duanfq-admin-staging|duanfq-runtime-diagnostic)-[a-z0-9]{6,32}\.edgeone\.run$/;
 const pgHost =
   /^makers-[a-z0-9-]+\.ap-(?:guangzhou|singapore)\.pg\.edgeone\.site$/;
 const hex = /^[a-f0-9]{64}$/;
