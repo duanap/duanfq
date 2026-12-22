@@ -66,11 +66,33 @@ def main():
         assert deletion.value.status==204
         expect(page.get_by_text("已删除草稿",exact=True)).to_be_visible()
         expect(page.get_by_role("button",name=title,exact=False)).to_have_count(0)
+        page.get_by_role("button", name="下一页").click()
+        expect(page.get_by_text("第 2 页")).to_be_visible()
+        page.get_by_role("button", name="Synthetic draft edit", exact=False).click()
+        expect(page.get_by_label("Markdown 内容")).to_have_value("Synthetic unsent edit.")
+        page.get_by_role("button", name="下架", exact=True).click()
+        expect(confirmation).to_contain_text("确认下架已发布内容")
+        confirmation.get_by_role("button", name="取消", exact=True).click()
+        expect(confirmation).to_have_count(0)
+        page.get_by_role("button", name="下架", exact=True).click()
+        with page.expect_response(lambda reply: reply.request.method=="POST" and reply.url.endswith("/7600011/withdraw")) as withdrawal:
+            confirmation.get_by_role("button", name="确认", exact=True).click()
+        assert withdrawal.value.status==204
+        expect(page.get_by_text("已撤下发布快照", exact=True)).to_be_visible()
+        expect(page.get_by_label("Markdown 内容")).to_have_value("Synthetic unsent edit.")
+        page.get_by_role("button", name="修订历史", exact=True).click()
+        old=page.get_by_role("listitem").filter(has_text="2 · Synthetic older blog")
+        expect(old).to_have_count(1)
+        with page.expect_response(lambda reply: reply.request.method=="POST" and reply.url.endswith("/7600011/restore")) as restored:
+            old.get_by_role("button", name="恢复为草稿", exact=True).click()
+        assert restored.value.status==200
+        expect(page.get_by_text("已恢复为新的草稿版本", exact=True)).to_be_visible()
+        expect(page.get_by_label("Markdown 内容")).to_have_value("Synthetic historical body.")
         page.get_by_role("button", name="退出登录").click()
         expect(page.get_by_role("button", name="登录", exact=True)).to_be_visible()
         context.close()
         browser.close()
-    print("原 React 管理端：翻页、新建、刷新读回、编辑、确认发布和软删除通过")
+    print("原 React 管理端：翻页、新建、刷新读回、编辑、确认发布、软删除、下架和历史恢复通过")
 
 
 if __name__ == "__main__":

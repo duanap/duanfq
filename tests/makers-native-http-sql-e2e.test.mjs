@@ -1136,7 +1136,18 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     assert.deepEqual(saved.rows, [
       { revision: 3, markdown: "Synthetic edited from React.", deleted: true },
     ]);
-    assert.deepEqual(await projection(), lastPublic);
+    assert.deepEqual(
+      await projection(),
+      lastPublic.filter((row) => row.id !== "7600011"),
+    );
+    const restoredByBrowser = await pg.query(
+      "SELECT revision::int AS revision, markdown FROM " +
+        n +
+        ".documents WHERE id=7600011",
+    );
+    assert.deepEqual(restoredByBrowser.rows, [
+      { revision: 6, markdown: "Synthetic historical body." },
+    ]);
     assert.equal(
       browserPublished?.find((row) => row.id === "7600110")?.markdown,
       "Synthetic edited from React.",
