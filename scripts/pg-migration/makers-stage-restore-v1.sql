@@ -73,7 +73,38 @@ BEGIN
   RETURN QUERY SELECT p_id::text,doc_kind,doc_slug,past_title,past_markdown,next_revision::text,p_now::text;
 END;
 $rpc$;
+
+CREATE FUNCTION public.portal_stage_revision_history_v1(p_id bigint,p_actor bigint)
+RETURNS TABLE(revision text,title text,created_at text)
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = pg_catalog
+AS $history$
+DECLARE target_slug text;
+BEGIN
+  IF p_id IS NULL OR p_id NOT IN (7600011,7600012)
+     OR p_actor IS DISTINCT FROM 7600001 THEN
+    RAISE EXCEPTION USING ERRCODE = 'P7101', MESSAGE = 'missing document';
+  END IF;
+  SELECT d.slug INTO target_slug FROM portal_migration_v1.documents d
+    WHERE d.id=p_id AND d.deleted_at IS NULL AND
+      ((d.id=7600011 AND d.kind='post' AND d.slug='portal-stage-blog-first')
+       OR (d.id=7600012 AND d.kind='moment' AND d.slug='portal-stage-moment-first'));
+  IF NOT FOUND THEN
+    RAISE EXCEPTION USING ERRCODE = 'P7101', MESSAGE = 'missing document';
+  END IF;
+  RETURN QUERY SELECT r.revision::text,r.title,r.created_at::text
+    FROM portal_migration_v1.revisions r
+    WHERE r.document_id=p_id AND r.slug=target_slug
+      AND r.revision BETWEEN 1 AND 9007199254740990
+      AND r.created_at BETWEEN 1 AND 9007199254740991
+      AND r.title COLLATE "C" ~ '^Synthetic [ -~]{1,118}$'
+    ORDER BY r.revision DESC LIMIT 8;
+END;
+$history$;
 $stage_restore_ddl$;
+  REVOKE ALL ON FUNCTION public.portal_stage_revision_history_v1(bigint,bigint)
+    FROM PUBLIC, anon, authenticated;
+  GRANT EXECUTE ON FUNCTION public.portal_stage_revision_history_v1(bigint,bigint)
+    TO service_role;
   REVOKE ALL ON FUNCTION public.portal_stage_restore_revision_v1(bigint,bigint,bigint,bigint,bigint)
     FROM PUBLIC, anon, authenticated;
   GRANT EXECUTE ON FUNCTION public.portal_stage_restore_revision_v1(bigint,bigint,bigint,bigint,bigint)

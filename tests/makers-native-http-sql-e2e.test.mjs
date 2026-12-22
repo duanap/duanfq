@@ -24,6 +24,7 @@ const map = {
   ],
   portal_admin_session_find_v1: ["p_digest", "p_now"],
   portal_admin_session_revoke_v1: ["p_digest"],
+  portal_stage_revision_history_v1: ["p_id", "p_actor"],
   portal_stage_restore_revision_v1: [
     "p_id",
     "p_expected_revision",
@@ -197,7 +198,8 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
         const rowsResult =
           name === "portal_admin_session_find_v1" ||
           name === "portal_stage_draft_status_v1" ||
-          name === "portal_stage_restore_revision_v1";
+          name === "portal_stage_restore_revision_v1" ||
+          name === "portal_stage_revision_history_v1";
         const statement = rowsResult
           ? "SELECT * FROM " + call
           : "SELECT " + call + " AS value";
@@ -211,7 +213,8 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
       return Response.json(
         name === "portal_admin_session_find_v1" ||
           name === "portal_stage_draft_status_v1" ||
-          name === "portal_stage_restore_revision_v1"
+          name === "portal_stage_restore_revision_v1" ||
+          name === "portal_stage_revision_history_v1"
           ? rows
           : rows[0].value,
       );
@@ -481,6 +484,22 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     ["7600011", "7600012"],
   );
   const lastPublic = await projection();
+  const history = "/content/7600011/revisions";
+  assert.equal((await call(history)).status, 401);
+  assert.equal(
+    (
+      await call(history, "GET", undefined, {
+        ...cookie,
+        origin: "https://duanap.cn",
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await call(history, "POST", {}, authorized)).headers.get("allow"),
+    "GET",
+  );
+  assert.ok(!traced.includes("portal_stage_revision_history_v1"));
   // Seed revision differences in the isolated test database; no app publish shortcut.
   await pg.query(
     "UPDATE " +
@@ -554,6 +573,31 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
   assert.equal(saved.markdown, "Synthetic historical body.");
   assert.equal(saved.title, "Synthetic older blog");
   assert.equal(await draftRevision(), 4);
+  const historyResponse = await call(history, "GET", undefined, cookie);
+  assert.equal(historyResponse.status, 200);
+  const historyRows = (await historyResponse.json()).data;
+  assert.deepEqual(
+    historyRows.map((row) => row.revision),
+    [4, 3, 2, 1],
+  );
+  assert.deepEqual(
+    historyRows.map((row) => row.title),
+    [
+      "Synthetic older blog",
+      "Synthetic current blog",
+      "Synthetic older blog",
+      "Synthetic staging blog",
+    ],
+  );
+  assert.ok(
+    historyRows.every(
+      (row) => Object.keys(row).sort().join() === "createdAt,revision,title",
+    ),
+  );
+  assert.equal(
+    (await call("/content/7600040/revisions", "GET", undefined, cookie)).status,
+    404,
+  );
   assert.equal(
     (
       await pg.query(

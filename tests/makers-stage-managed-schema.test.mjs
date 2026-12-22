@@ -68,6 +68,8 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
     /CREATE\s+SCHEMA|SECURITY\s+DEFINER|portal_migration_v1/i,
   );
   await pg.exec(historyInstall);
+  const history =
+    "SELECT * FROM public.portal_stage_revision_history_v1($1,$2)";
   const restore =
     "SELECT * FROM public.portal_stage_restore_revision_v1($1,$2,$3,$4,$5)";
   const withdraw =
@@ -84,6 +86,9 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
       { code: "42501" },
     );
     await assert.rejects(pg.query(status), { code: "42501" });
+    await assert.rejects(pg.query(history, [7600011, 7600001]), {
+      code: "42501",
+    });
     await assert.rejects(
       pg.query(restore, [7600011, 2, 1, 7600001, 1788000002500]),
       { code: "42501" },
@@ -141,5 +146,18 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
   );
   assert.equal(saved.rows[0].revision, "3");
   assert.equal(saved.rows[0].markdown, "Synthetic blog body v1.");
+  await pg.exec(
+    "INSERT INTO public.portal_stage_revisions SELECT 7600011,i,'portal-stage-blog-first','Synthetic history title','Synthetic private body',1788000000000 FROM generate_series(4,20) i",
+  );
+  const rows = (await pg.query(history, [7600011, 7600001])).rows;
+  assert.deepEqual(
+    rows.map((r) => r.revision),
+    ["20", "19", "18", "17", "16", "15", "14", "13"],
+  );
+  assert.ok(
+    rows.every(
+      (r) => Object.keys(r).sort().join() === "created_at,revision,title",
+    ),
+  );
   assert.deepEqual(await revisions(), ["1", "1"]);
 });

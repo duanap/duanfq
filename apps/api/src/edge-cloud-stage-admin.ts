@@ -18,6 +18,7 @@ export const stageLoginName = "portal-stage-synthetic";
 const stageActor = 7600001;
 export const stageDraftsRpc = "portal_stage_draft_status_v1";
 export const stageRestoreRpc = "portal_stage_restore_revision_v1";
+export const stageHistoryRpc = "portal_stage_revision_history_v1";
 
 const drafts = [
   { id: "7600011", kind: "post", slug: "portal-stage-blog-first" },
@@ -62,6 +63,8 @@ const stageHost =
   /^https:\/\/(?:duanfq-admin-staging|duanfq-runtime-diagnostic)-[a-z0-9]{6,32}\.edgeone\.run$/;
 const stageRestorePath =
   /^\/api\/v1\/admin\/content\/(7600011|7600012)\/restore$/;
+const stageHistoryPath =
+  /^\/api\/v1\/admin\/content\/(7600011|7600012)\/revisions$/;
 const stagePublicationPath =
   /^\/api\/v1\/admin\/content\/(7600011|7600012)\/(publish|withdraw)$/;
 
@@ -286,6 +289,64 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
     }
   }
 
+  async function history(request: Request, id: string) {
+    if (options?.enableSyntheticRestore !== true) return hidden();
+    try {
+      const { administratorId } = await gate.authorizeRead(request);
+      const reply = await client.rpc(stageHistoryRpc, {
+        p_id: Number(id),
+        p_actor: administratorId,
+      });
+      if (
+        !reply ||
+        typeof reply !== "object" ||
+        !("error" in reply) ||
+        !("data" in reply)
+      )
+        return offline();
+      if (
+        reply.data === null &&
+        reply.error &&
+        typeof reply.error === "object" &&
+        "code" in reply.error &&
+        reply.error.code === "P7101"
+      )
+        return failure(404, "内容不存在");
+      if (
+        reply.error !== null ||
+        !Array.isArray(reply.data) ||
+        reply.data.length > 8
+      )
+        return offline();
+      let before = Number.MAX_SAFE_INTEGER;
+      return result(200, {
+        data: reply.data.map((row) => {
+          if (
+            !row ||
+            typeof row !== "object" ||
+            Object.keys(row).length !== 3 ||
+            typeof row.title !== "string" ||
+            !/^Synthetic [ -~]{1,118}$/.test(row.title)
+          )
+            throw new Error("invalid history entry");
+          const revision = revisionOf(row.revision);
+          const createdAt = revisionOf(row.created_at);
+          if (revision >= before) throw new Error("invalid history order");
+          before = revision;
+          return { revision, title: row.title, createdAt };
+        }),
+      });
+    } catch (error) {
+      if (error instanceof WebSessionError)
+        return failure(
+          error.status,
+          error.message,
+          error.status === 405 ? { Allow: "GET" } : undefined,
+        );
+      return offline();
+    }
+  }
+
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     if (url.origin !== origin || url.href.includes("?") || url.hash)
@@ -301,6 +362,8 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
     if (stagePublicationPath.test(url.pathname)) return publish(request);
     const restorePath = stageRestorePath.exec(url.pathname);
     if (restorePath) return restore(request, restorePath[1]!, at);
+    const historyPath = stageHistoryPath.exec(url.pathname);
+    if (historyPath) return history(request, historyPath[1]!);
     if (url.pathname === "/api/v1/admin/staging/draft-status") {
       try {
         await gate.authorizeRead(request);

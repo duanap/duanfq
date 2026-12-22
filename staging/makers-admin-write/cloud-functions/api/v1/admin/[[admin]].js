@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   createCloudStageAdminEntry,
   stageDraftsRpc,
+  stageHistoryRpc,
   stageRestoreRpc,
 } from "../../../lib/stage-admin/edge-cloud-stage-admin.js";
 
@@ -10,6 +11,7 @@ import { makersStageWithdrawRpc } from "../../../lib/stage-admin/makers-publish.
 const allowedRpc = new Map([
   [makersStageWithdrawRpc, ["p_actor", "p_expected_revision", "p_id", "p_now"]],
   [stageDraftsRpc, []],
+  [stageHistoryRpc, ["p_actor", "p_id"]],
   [
     stageRestoreRpc,
     ["p_actor", "p_expected_revision", "p_from", "p_id", "p_now"],
