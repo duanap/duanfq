@@ -8,6 +8,7 @@ import type {
   SiteConfig,
 } from "../types/content";
 import { selectPublishedMoments } from "./published-moments";
+import { verifiedPreviewImage } from "./art";
 import { resolveWorks, workReleasePath } from "./published-works";
 import linkGroupsJson from "../content/linkGroups.json";
 import blogOrder from "../content/blogOrder.json";
@@ -35,6 +36,7 @@ const allMoments: Moment[] = selectPublishedMoments(
   __PORTAL_MOMENTS_SNAPSHOT__,
   __PORTAL_MOMENTS_AUTHOR_FALLBACK__,
   __PORTAL_MOMENTS_AUTHOR_ORDER__,
+  verifiedPreviewImage,
 );
 const linkGroups: LinkCategory[] = linkGroupsJson;
 interface Metadata {

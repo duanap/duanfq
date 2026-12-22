@@ -142,6 +142,13 @@ function utc(value) {
 export function readBuildSnapshots(env) {
   const mode = env.PORTAL_BUILD_MODE ?? "development";
   if (!modes.has(mode)) fail("不支持的构建模式");
+  const imgbedPreview = env.PORTAL_PREVIEW_IMGBED_ORIGIN;
+  if (
+    imgbedPreview !== undefined &&
+    (mode !== "preview" ||
+      imgbedPreview !== "https://imgbed-fixture.example.invalid")
+  )
+    fail("原图演练只允许在严格预览使用固定合成图床");
   if (
     env.PUBLIC_PORTAL_READ_ONLY_COMMENTS === "1" &&
     (mode !== "preview" || env.PUBLIC_PORTAL_INTERACTIONS === "1")

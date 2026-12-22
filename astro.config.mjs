@@ -59,6 +59,9 @@ export default defineConfig({
   vite: {
     build: { cssMinify: false },
     define: {
+      __PORTAL_PREVIEW_IMGBED_ORIGIN__: JSON.stringify(
+        process.env.PORTAL_PREVIEW_IMGBED_ORIGIN ?? null,
+      ),
       __PORTAL_BLOG_SNAPSHOT__: JSON.stringify(blogSnapshot),
       __PORTAL_SITE_SNAPSHOT__: JSON.stringify(siteSnapshot),
       __PORTAL_WORKS_SNAPSHOT__: JSON.stringify(worksSnapshot),

@@ -41,6 +41,7 @@ export function selectPublishedMoments(
   snapshot: unknown,
   authors: Moment[],
   authorOrder = authors.map((entry) => entry.id),
+  resolvePermanent: (value: unknown) => string | null = () => null,
 ): Moment[] {
   if (snapshot == null) return authors;
   if (
@@ -59,6 +60,10 @@ export function selectPublishedMoments(
     return refuse();
   const managed = new Set<string>(snapshot.managed);
   const current = new Map<string, Moment>();
+  const resolveAsset = (value: unknown) =>
+    typeof value === "string" && assetPattern.test(value)
+      ? value
+      : resolvePermanent(value);
   for (const note of snapshot.moments) {
     if (
       !note ||
@@ -76,13 +81,15 @@ export function selectPublishedMoments(
       !note.tags.every((tag: unknown) => validText(tag, 32)) ||
       new Set(note.tags).size !== note.tags.length ||
       !Array.isArray(note.photos) ||
-      note.photos.length > 9 ||
-      !note.photos.every(
-        (photo: unknown) =>
-          typeof photo === "string" && assetPattern.test(photo),
-      ) ||
-      typeof note.cover !== "string" ||
-      (note.cover && !note.photos.includes(note.cover))
+      note.photos.length > 9
+    )
+      return refuse();
+    const photos = note.photos.map(resolveAsset);
+    const cover = note.cover === "" ? "" : resolveAsset(note.cover);
+    if (
+      !photos.every((photo): photo is string => typeof photo === "string") ||
+      cover === null ||
+      (cover && !photos.includes(cover))
     )
       return refuse();
     current.set(note.id, {
@@ -91,8 +98,8 @@ export function selectPublishedMoments(
       text: note.text,
       date: note.date,
       tags: [...note.tags],
-      photos: [...note.photos],
-      cover: note.cover,
+      photos,
+      cover,
       likes: 0,
     });
   }

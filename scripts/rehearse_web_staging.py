@@ -13,11 +13,16 @@ import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+from blog_publish import unique_object
 from lifecycle_publish import ROOT, SNAPSHOTS, PublishError, encode
-from receipt_media import collect_media_references
+from receipt_media import IMAGE_PATH, collect_media_references
 from record_local_release import ops, record
 
 PREVIEW_ORIGIN = "https://duanfq-web-staging.example.test"
+IMGBED_FIXTURE_ORIGIN = "https://imgbed-fixture.example.invalid"
+IMAGE_MOMENT_ID = 7600012
+IMAGE_DRAFT_PREFIX = "Synthetic moment preview PNG "
+IMAGE_CAPTION = "Synthetic moment with verified original."
 POST = "staging-synthetic-post"
 MOMENT = "staging-synthetic-moment"
 CLEAN_ENV = {"SYSTEMROOT", "WINDIR", "COMSPEC", "TMP", "TEMP", "PATH", "PATHEXT",
@@ -51,13 +56,42 @@ PROJECTION_STATES = {
     "moment-withdrawn": frozenset({7600011}),
     "all-withdrawn": frozenset(),
     "browser-published": frozenset(ALL_FIXTURES),
+    "moment-imgbed-published": frozenset(STAGE_FIXTURE),
+    "moment-imgbed-withdrawn": frozenset({7600011}),
 }
 
 
-def validated_projection(raw, *, state="both"):
+def imgbed_evidence(receipt, image):
+    def reject():
+        raise PublishError("合成图床原图验收凭证不匹配")
+
+    with ops.existing(receipt, directory=False).open("rb") as handle:
+        value = handle.read(1501)
+    with ops.existing(image, directory=False).open("rb") as handle:
+        pixels = handle.read(1025)
+    try:
+        if not 0 < len(value) <= 1500:
+            reject()
+        data = json.loads(value.decode("utf-8"), object_pairs_hook=unique_object)
+        url = data["url"]
+        if (set(data) != {"format", "kind", "url", "mime", "bytes", "sha256"}
+            or type(data["format"]) is not int or data["format"] != 1
+            or data["kind"] != "imgbed_main" or data["mime"] != "image/png"
+            or not isinstance(url, str) or not url.startswith(IMGBED_FIXTURE_ORIGIN + "/")
+            or not IMAGE_PATH.fullmatch(url[len(IMGBED_FIXTURE_ORIGIN):]) or not url.endswith(".png")
+            or type(data["bytes"]) is not int or data["bytes"] != len(pixels)
+            or not 8 < len(pixels) <= 1024 or not pixels.startswith(b"\x89PNG\r\n\x1a\n")
+            or data["sha256"] != sha256(pixels).hexdigest()):
+            reject()
+        return url
+    except (KeyError, TypeError, ValueError):
+        reject()
+
+
+def validated_projection(raw, *, state="both", verified_moment_url=None):
     expected = PROJECTION_STATES.get(state)
-    if expected is None:
-        raise PublishError("未知的合成发布投影状态")
+    if expected is None or state.startswith("moment-imgbed-") != bool(verified_moment_url):
+        raise PublishError("未知的合成发布投影状态或缺少原图凭证")
 
     def refuse():
         raise PublishError("隔离投影和指定的合成公开状态不一致")
@@ -94,10 +128,14 @@ def validated_projection(raw, *, state="both"):
             refuse()
         key = decimal(row["id"])
         stamp = decimal(row["published_at"])
+        media_moment = state == "moment-imgbed-published" and key == IMAGE_MOMENT_ID
+        expected_entry = ALL_FIXTURES.get(key)
+        if media_moment:
+            expected_entry = (*expected_entry[:3], IMAGE_DRAFT_PREFIX + verified_moment_url)
         if (
             key in dates or key not in expected
-            or decimal(row["revision"]) != (2 if key == BROWSER_POST_ID else 1)
-            or tuple(row[name] for name in ("kind", "slug", "title", "markdown")) != ALL_FIXTURES[key]
+            or decimal(row["revision"]) != (2 if key == BROWSER_POST_ID or media_moment else 1)
+            or tuple(row[name] for name in ("kind", "slug", "title", "markdown")) != expected_entry
             or not PUBLISH_WINDOW[0] <= stamp < PUBLISH_WINDOW[1]
         ):
             refuse()
@@ -107,7 +145,7 @@ def validated_projection(raw, *, state="both"):
     return dates
 
 
-def staging_inputs(released):
+def staging_inputs(released, verified_moment_url=None):
     baseline = snapshots()
     if released is None:
         return baseline
@@ -122,11 +160,15 @@ def staging_inputs(released):
             if entry_kind != kind:
                 continue
             sample = deepcopy(template)
+            media_moment = key == IMAGE_MOMENT_ID and verified_moment_url
             sample.update(id=slug, title=title, date=released[key],
-                          revision=2 if key == BROWSER_POST_ID else 1)
+                          revision=2 if key == BROWSER_POST_ID or media_moment else 1)
             if section == "blog":
                 sample.update(description="隔离 PostgreSQL 已发布合成博客",
                               markdown="## 合成发布验证\n\n" + body)
+            elif media_moment:
+                reference = {"kind": "imgbed_main", "url": verified_moment_url}
+                sample.update(text=IMAGE_CAPTION, photos=[reference], cover=reference)
             else:
                 sample.update(text=body)
             view[collection].append(sample)
@@ -283,8 +325,11 @@ def validate_output(site, synthetic_public, content):
 
 
 def build(_database, out, *, node, mode, release_id, source_commit, live,
-          include_media, imgbed_origin, released=None, read_only_comments=False, read_only_friends=False):
-    if mode != "preview" or live or imgbed_origin or not include_media:
+          include_media, imgbed_origin, released=None, read_only_comments=False, read_only_friends=False,
+          verified_moment_url=None):
+    if (mode != "preview" or live or not include_media or
+        imgbed_origin not in (None, IMGBED_FIXTURE_ORIGIN) or
+        bool(imgbed_origin) != bool(verified_moment_url)):
         raise PublishError("本工具仅允许合成静态预览")
     env = {k: v for k, v in os.environ.items() if k.upper() in CLEAN_ENV}
     env["ASTRO_TELEMETRY_DISABLED"] = "1"
@@ -296,7 +341,7 @@ def build(_database, out, *, node, mode, release_id, source_commit, live,
         shadow_source(tree, source_commit)
         generated_media(tree / "public", node, env)
         hashes = {}
-        content = staging_inputs(released)
+        content = staging_inputs(released, verified_moment_url)
         for name, data in content.items():
             raw = encode(data)
             (inputs / (name + ".json")).write_bytes(raw)
@@ -314,7 +359,13 @@ def build(_database, out, *, node, mode, release_id, source_commit, live,
             env["PUBLIC_PORTAL_READ_ONLY_COMMENTS"] = "1"
         if read_only_friends:
             env["PUBLIC_PORTAL_READ_ONLY_FRIENDS"] = "1"
-        media = collect_media_references(inputs, public_root=tree / "public")
+        if imgbed_origin:
+            env["PORTAL_PREVIEW_IMGBED_ORIGIN"] = imgbed_origin
+        media = collect_media_references(inputs, public_root=tree / "public", imgbed_origin=imgbed_origin)
+        if verified_moment_url:
+            expected = [verified_moment_url] if IMAGE_MOMENT_ID in released else []
+            if media["permanent"] != expected:
+                raise PublishError("原图凭证与候选公开投影不一致")
         astro = ROOT / "node_modules/astro"
         bin_path = json.loads((astro / "package.json").read_text(encoding="utf-8"))["bin"]["astro"]
         subprocess.run([node, str(astro / bin_path), "build", "--outDir", str(out)],
@@ -328,6 +379,9 @@ def main():
     cli.add_argument("--node", required=True, type=Path)
     cli.add_argument("--release-id", required=True)
     cli.add_argument("--published-projection", type=Path)
+    cli.add_argument("--previous", type=Path)
+    cli.add_argument("--verified-moment-receipt", type=Path)
+    cli.add_argument("--verified-moment-png", type=Path)
     cli.add_argument("--read-only-comments", action="store_true", help="仅在真实合成投影预览里加载同源只读评论")
     cli.add_argument("--read-only-friends", action="store_true", help="仅在合成预览里加载同源已审核友链")
     cli.add_argument("--projection-state", choices=PROJECTION_STATES, default="both")
@@ -343,15 +397,22 @@ def main():
         cli.error("只读互动验收必须提供实际 PostgreSQL 公开投影")
     if args.projection_state != "both" and not args.published_projection:
         cli.error("必须提供实际 PostgreSQL 公开投影，不能从 Demo 构建撤回状态")
+    is_media_state = args.projection_state.startswith("moment-imgbed-")
+    media_evidence = args.verified_moment_receipt or args.verified_moment_png
+    if (is_media_state != bool(media_evidence)
+        or (media_evidence and not (args.verified_moment_receipt and args.verified_moment_png))):
+        cli.error("合成原图状态必须同时提供已验证凭证与原图文件")
+    verified_url = imgbed_evidence(args.verified_moment_receipt, args.verified_moment_png) if media_evidence else None
     released = (
-        validated_projection(args.published_projection, state=args.projection_state)
+        validated_projection(args.published_projection, state=args.projection_state, verified_moment_url=verified_url)
         if args.published_projection else None
     )
     item = parent / args.release_id
     receipt = record(None, item, mode="preview", release_id=args.release_id,
-                     node=str(args.node), builder=partial(
-                         build, released=released, read_only_comments=args.read_only_comments,
-                         read_only_friends=args.read_only_friends))
+                     node=str(args.node), previous=args.previous,
+                     imgbed_origin=IMGBED_FIXTURE_ORIGIN if verified_url else None,
+                     builder=partial(build, released=released, read_only_comments=args.read_only_comments,
+                         read_only_friends=args.read_only_friends, verified_moment_url=verified_url))
     print(json.dumps({"fileCount": len(receipt["files"]), "deploymentId": None,
                       "site": str(item / "site"), "previewOnly": True,
                       "inputKind": source_label, "projectionState":

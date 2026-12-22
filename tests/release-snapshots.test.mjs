@@ -201,3 +201,23 @@ test("生产不允许不完整快照使旧作者稿成为回退，显式撤回�
   );
   assert.doesNotThrow(() => forbidProductionAuthorFallback("preview", older));
 });
+
+test("原图演练只接受严格预览与一个固定合成源", (t) => {
+  const scoped = fixture(t, "preview");
+  const env = {
+    PORTAL_PREVIEW_IMGBED_ORIGIN: "https://imgbed-fixture.example.invalid",
+  };
+  assert.equal(readBuildSnapshots({ ...scoped.env, ...env }).mode, "preview");
+  assert.throws(
+    () => readBuildSnapshots({ ...env, PORTAL_BUILD_MODE: "development" }),
+    /固定合成图床/,
+  );
+  assert.throws(
+    () =>
+      readBuildSnapshots({
+        ...scoped.env,
+        PORTAL_PREVIEW_IMGBED_ORIGIN: "https://different.example.invalid",
+      }),
+    /固定合成图床/,
+  );
+});
