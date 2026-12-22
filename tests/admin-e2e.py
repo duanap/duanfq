@@ -109,6 +109,7 @@ def check_browser(browser):
     page.get_by_role("button", name="保存草稿").click()
     expect(page.get_by_role("status")).to_contain_text("草稿已保存")
     page.get_by_role("button", name="发布快照").click()
+    page.get_by_label("确认操作").get_by_role("button", name="确认", exact=True).click()
     expect(page.get_by_role("status")).to_contain_text("已更新 API 发布快照")
     assert page.request.get(detail).json()["data"]["markdown"] == "第二版"
     comments=API + "/api/v1/comments/post/browser-journal"

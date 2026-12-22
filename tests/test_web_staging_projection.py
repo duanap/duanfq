@@ -7,7 +7,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from rehearse_web_staging import (
-    PUBLISH_WINDOW, PROJECTION_STATES, STAGE_FIXTURE, PublishError, staging_inputs,
+    PUBLISH_WINDOW, PROJECTION_STATES, STAGE_FIXTURE, BROWSER_POST_ID,
+    BROWSER_FIXTURE, PublishError, staging_inputs,
     validated_projection, validate_output,
 )
 
@@ -51,6 +52,8 @@ class ProjectionTests(unittest.TestCase):
 
     def test_only_expected_withdrawn_state_accepted_without_sample_fallback(self):
         for state, keys in PROJECTION_STATES.items():
+            if state == "browser-published":
+                continue  # This state additionally requires the exact real browser fixture.
             rows = [row for row in self.rows if int(row["id"]) in keys]
             with self.subTest(state=state):
                 fixture = staging_inputs(self.validate(rows, state=state))
@@ -76,6 +79,20 @@ class ProjectionTests(unittest.TestCase):
         expected = staging_inputs(self.validate(self.rows[1:], state="blog-withdrawn"))
         with self.assertRaisesRegex(PublishError, "未批准的预览输出路径"):
             validate_output(site, static, expected)
+
+    def test_browser_publication_must_be_exact_and_explicit(self):
+        known=BROWSER_FIXTURE[BROWSER_POST_ID]
+        new={"id":str(BROWSER_POST_ID),"kind":known[0],"slug":known[1],"title":known[2],
+             "markdown":known[3],"revision":"2","published_at":str(PUBLISH_WINDOW[0])}
+        with self.assertRaises(PublishError):
+            self.validate(self.rows+[new])
+        view=staging_inputs(self.validate(self.rows+[new],state="browser-published"))
+        self.assertEqual(view["blog"]["managed"],[STAGE_FIXTURE[7600011][1],known[1]])
+        self.assertEqual(view["blog"]["posts"][1]["revision"],2)
+        for bad in [{"title":"Synthetic arbitrary title"},{"markdown":"Synthetic different body."},
+                    {"revision":"1"},{"id":"7600111"}]:
+            with self.subTest(bad=bad),self.assertRaises(PublishError):
+                self.validate(self.rows+[new|bad],state="browser-published")
 
     def test_rejects_duplicate_json_keys(self):
         encoded = json.dumps(self.rows).replace('"revision": "1"', '"revision": "1", "revision": "1"')

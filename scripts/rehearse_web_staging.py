@@ -1,5 +1,6 @@
 """Build an isolated synthetic-only Astro Preview; never deploy."""
 from argparse import ArgumentParser
+from copy import deepcopy
 from datetime import datetime, timezone
 from functools import partial
 from hashlib import sha256
@@ -33,6 +34,12 @@ STAGE_FIXTURE = {
     7600011: ("post", "portal-stage-blog-first", "Synthetic staging blog", "Synthetic blog body v1."),
     7600012: ("moment", "portal-stage-moment-first", "Synthetic staging moment", "Synthetic moment body v1."),
 }
+BROWSER_POST_ID = 7600110
+BROWSER_FIXTURE = {
+    BROWSER_POST_ID: ("post", "portal-stage-post-browser-go", "Synthetic React browser draft",
+                      "Synthetic edited from React."),
+}
+ALL_FIXTURES = STAGE_FIXTURE | BROWSER_FIXTURE
 PUBLISH_WINDOW = (
     int(datetime(2026, 12, 21, tzinfo=timezone.utc).timestamp()) * 1000,
     int(datetime(2028, 1, 1, tzinfo=timezone.utc).timestamp()) * 1000,
@@ -43,6 +50,7 @@ PROJECTION_STATES = {
     "blog-withdrawn": frozenset({7600012}),
     "moment-withdrawn": frozenset({7600011}),
     "all-withdrawn": frozenset(),
+    "browser-published": frozenset(ALL_FIXTURES),
 }
 
 
@@ -87,8 +95,9 @@ def validated_projection(raw, *, state="both"):
         key = decimal(row["id"])
         stamp = decimal(row["published_at"])
         if (
-            key in dates or key not in expected or decimal(row["revision"]) != 1
-            or tuple(row[name] for name in ("kind", "slug", "title", "markdown")) != STAGE_FIXTURE[key]
+            key in dates or key not in expected
+            or decimal(row["revision"]) != (2 if key == BROWSER_POST_ID else 1)
+            or tuple(row[name] for name in ("kind", "slug", "title", "markdown")) != ALL_FIXTURES[key]
             or not PUBLISH_WINDOW[0] <= stamp < PUBLISH_WINDOW[1]
         ):
             refuse()
@@ -103,20 +112,25 @@ def staging_inputs(released):
     if released is None:
         return baseline
     baseline["site"]["settings"]["maintenanceNotice"] = "隔离 PostgreSQL 已发布合成投影，非正式站"
-    for key, section, collection in ((7600011, "blog", "posts"), (7600012, "moments", "moments")):
+    for kind, section, collection in (("post", "blog", "posts"), ("moment", "moments", "moments")):
         view = baseline[section]
-        sample = view[collection][0]
-        if key not in released:
-            view[collection] = []
-            view["managed"] = []
-            continue
-        _kind, slug, title, body = STAGE_FIXTURE[key]
-        sample.update(id=slug, title=title, date=released[key])
-        if section == "blog":
-            sample.update(description="隔离 PostgreSQL 已发布合成博客", markdown="## 合成发布验证\n\n" + body)
-        else:
-            sample.update(text=body)
-        view["managed"] = [slug]
+        template = view[collection][0]
+        view[collection] = []
+        view["managed"] = []
+        for key in sorted(released):
+            entry_kind, slug, title, body = ALL_FIXTURES[key]
+            if entry_kind != kind:
+                continue
+            sample = deepcopy(template)
+            sample.update(id=slug, title=title, date=released[key],
+                          revision=2 if key == BROWSER_POST_ID else 1)
+            if section == "blog":
+                sample.update(description="隔离 PostgreSQL 已发布合成博客",
+                              markdown="## 合成发布验证\n\n" + body)
+            else:
+                sample.update(text=body)
+            view[collection].append(sample)
+            view["managed"].append(slug)
     return baseline
 
 
@@ -235,7 +249,7 @@ def validate_output(site, synthetic_public, content):
         f"activity/moments/{moment['id']}/index.html" for moment in moments
     }
     expected_ids = {row["id"] for row in posts + moments}
-    missing = {POST, MOMENT, *(row[1] for row in STAGE_FIXTURE.values())} - expected_ids
+    missing = {POST, MOMENT, *(row[1] for row in ALL_FIXTURES.values())} - expected_ids
     static = {str(p.relative_to(synthetic_public).as_posix())
               for p in synthetic_public.rglob("*") if p.is_file()}
     found = set()

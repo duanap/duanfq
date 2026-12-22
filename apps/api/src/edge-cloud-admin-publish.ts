@@ -3,7 +3,7 @@ import { createWebSessionGate, WebSessionError } from "./web-session.ts";
 import type { WebSessionOptions } from "./web-session.ts";
 
 const route =
-  /^\/api\/v1\/admin\/content\/([1-9]\d{0,15})\/(publish|withdraw)$/;
+  /^\/api\/v1\/admin\/content\/([1-9]\d{0,15})\/(publish|withdraw|delete)$/;
 const maxBody = 1024;
 
 export interface CloudPublishCommand {
@@ -21,6 +21,10 @@ export type CloudWithdrawRepository = (
   command: CloudPublishCommand,
 ) => Promise<"withdrawn" | "unchanged" | "not_found" | "conflict">;
 
+export type CloudDeleteDraftRepository = (
+  command: CloudPublishCommand,
+) => Promise<"deleted" | "unchanged" | "not_found" | "conflict">;
+
 interface Options {
   readonly enabled?: boolean;
   readonly session: WebSessionOptions;
@@ -28,6 +32,7 @@ interface Options {
   readonly publish: CloudPublishRepository;
   /** Opt-in until the storage adapter supports atomic withdrawal and scheduling. */
   readonly withdraw?: CloudWithdrawRepository;
+  readonly deleteDraft?: CloudDeleteDraftRepository;
 }
 
 function result(
@@ -92,14 +97,19 @@ export function createCloudAdminPublishEntry(options?: Options) {
 
   const gate = createWebSessionGate(options.session);
   const clock = options.session.now ?? Date.now;
-  const { publish, withdraw } = options;
+  const { publish, withdraw, deleteDraft } = options;
 
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     const path = route.exec(url.pathname);
     if (!path || url.href.includes("?") || url.hash)
       return result(404, "路径不存在");
-    const transition = path[2] === "withdraw" ? withdraw : publish;
+    const transition =
+      path[2] === "withdraw"
+        ? withdraw
+        : path[2] === "delete"
+          ? deleteDraft
+          : publish;
     if (!transition) return result(404, "路径不存在");
     if (request.method !== "POST")
       return result(405, "请求方法不允许", { Allow: "POST" });
@@ -122,6 +132,7 @@ export function createCloudAdminPublishEntry(options?: Options) {
       switch (outcome) {
         case "published":
         case "withdrawn":
+        case "deleted":
         case "unchanged":
           return result(204);
         case "not_found":

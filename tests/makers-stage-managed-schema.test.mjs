@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import {
   makersManagedStageDraftStatusSql,
   makersManagedStageDraftEditSql,
+  makersManagedNewDraftTransitionSql,
   makersManagedStageSql,
   makersManagedStageWithdrawSql,
   makersManagedStageRestoreSql,
@@ -76,6 +77,16 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
     /CREATE\s+SCHEMA|SECURITY\s+DEFINER|portal_migration_v1/i,
   );
   await pg.exec(editInstall);
+  const nextInstall = makersManagedNewDraftTransitionSql();
+  assert.ok(Buffer.byteLength(nextInstall) <= 10000);
+  assert.doesNotMatch(
+    nextInstall,
+    /CREATE\s+SCHEMA|SECURITY\s+DEFINER|portal_migration_v1/i,
+  );
+  await pg.exec(nextInstall);
+  const newTransition =
+    "SELECT public.portal_stage_new_draft_transition_v1($1,$2,$3,$4,$5) AS ok";
+
   const readDraft = "SELECT * FROM public.portal_stage_draft_read_v1($1,$2)";
   const editDraft =
     "SELECT * FROM public.portal_stage_draft_edit_v1($1,$2,$3,$4,$5,$6,$7)";
@@ -101,6 +112,10 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
       { code: "42501" },
     );
     await assert.rejects(pg.query(status), { code: "42501" });
+    await assert.rejects(
+      pg.query(newTransition, [7600101, 1, 7600001, 1788000003500, "publish"]),
+      { code: "42501" },
+    );
     await assert.rejects(pg.query(readDraft, [7600011, 7600001]), {
       code: "42501",
     });
@@ -212,11 +227,41 @@ test("托管预置 public 合同：不造 schema，六表均 RLS，普通角色�
     1788000003500,
   ]);
   assert.equal(created.rows[0].id, "7600101");
+  const latestArgs = [7600101, 1, 7600001, 1788000003600];
+  assert.equal(
+    (await pg.query(newTransition, [...latestArgs, "publish"])).rows[0].ok,
+    true,
+  );
+  assert.equal(
+    (await pg.query(newTransition, [...latestArgs, "publish"])).rows[0].ok,
+    false,
+  );
+  assert.equal(
+    (await pg.query(out, ["post"])).rows.some(
+      (row) => row.slug === "portal-stage-post-example",
+    ),
+    true,
+  );
+  assert.equal(
+    (await pg.query(newTransition, [...latestArgs, "delete"])).rows[0].ok,
+    true,
+  );
+  assert.equal(
+    (await pg.query(out, ["post"])).rows.some(
+      (row) => row.slug === "portal-stage-post-example",
+    ),
+    false,
+  );
+  const rowAfter = await pg.query(
+    "SELECT revision::int AS revision, (deleted_at IS NOT NULL) AS deleted FROM public.portal_stage_documents WHERE id=7600101",
+  );
+  assert.deepEqual(rowAfter.rows, [{ revision: 2, deleted: true }]);
+
   assert.deepEqual(
     (await pg.query(listDraft, ["post", 0, 2, 7600001])).rows.map(
       (row) => row.id,
     ),
-    ["7600101", "7600011"],
+    ["7600011"],
   );
   assert.ok(
     !(await pg.query(listDraft, ["post", 0, 2, 7600001])).rows[0].markdown,

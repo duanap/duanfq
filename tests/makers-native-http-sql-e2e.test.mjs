@@ -27,6 +27,13 @@ const map = {
   portal_admin_session_revoke_v1: ["p_digest"],
   portal_stage_revision_history_v1: ["p_id", "p_actor"],
   portal_stage_draft_read_v1: ["p_id", "p_actor"],
+  portal_stage_new_draft_transition_v1: [
+    "p_id",
+    "p_expected_revision",
+    "p_actor",
+    "p_now",
+    "p_action",
+  ],
   portal_stage_draft_create_v1: [
     "p_kind",
     "p_slug",
@@ -90,6 +97,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     "makers-stage-withdraw-v1.sql",
     "makers-stage-restore-v1.sql",
     "makers-stage-draft-edit-v1.sql",
+    "makers-stage-new-draft-transition-v1.sql",
   ])
     await pg.exec(await sq(sql));
   await pg.exec(
@@ -190,6 +198,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     PORTAL_STAGE_WITHDRAW_ENABLED: "1",
     PORTAL_STAGE_RESTORE_ENABLED: "1",
     PORTAL_STAGE_DRAFT_ENABLED: "1",
+    PORTAL_STAGE_NEW_DRAFT_PUBLICATION_ENABLED: "1",
     PORTAL_STAGE_ADMIN_ORIGIN_PROOF_KEY: signingKey.toString("hex"),
     PORTAL_STAGE_ADMIN_EXPIRES_MS: String(Date.now() + 600000),
     PORTAL_STAGE_ADMIN_PASSWORD_HASH: await hashPassword(password),
@@ -253,6 +262,8 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     }
   };
   let gateway = createStageAdminGateway(env, rpcTransport);
+  let browserPublished;
+  let browserDeleted;
   const browserEnabled = process.env.PORTAL_RUN_STAGE_BROWSER === "1";
   const browserFiles = new URL("../apps/admin/dist/", import.meta.url);
   const server = createServer(async (req, res) => {
@@ -308,6 +319,16 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
         headers,
         body,
       });
+      if (
+        browserEnabled &&
+        headers.get("referer") === fixtureOrigin + "/admin/" &&
+        got.status === 204
+      ) {
+        if (req.url === "/api/v1/admin/content/7600110/publish")
+          browserPublished = await projection();
+        if (req.url === "/api/v1/admin/content/7600110/delete")
+          browserDeleted = await projection();
+      }
       res.writeHead(got.status, Object.fromEntries(got.headers));
       res.end(Buffer.from(await got.arrayBuffer()));
     } catch {
@@ -850,7 +871,167 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
     editBody.markdown,
   );
   assert.deepEqual(await projection(), lastPublic);
-
+  assert.equal(
+    (
+      await call(
+        "/content/" + firstNew.id + "/publish",
+        "POST",
+        { revision: 2 },
+        cookie,
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await call(
+        "/content/" + firstNew.id + "/publish",
+        "POST",
+        { revision: 1 },
+        authorized,
+      )
+    ).status,
+    409,
+  );
+  assert.equal(
+    (
+      await call(
+        "/content/" + firstNew.id + "/publish",
+        "POST",
+        { revision: 2 },
+        authorized,
+      )
+    ).status,
+    204,
+  );
+  assert.equal(
+    (
+      await call(
+        "/content/" + firstNew.id + "/publish",
+        "POST",
+        { revision: 2 },
+        authorized,
+      )
+    ).status,
+    204,
+  );
+  assert.equal(
+    (await projection()).filter((row) => row.id === String(firstNew.id)).length,
+    1,
+  );
+  assert.equal(
+    (
+      await call(
+        "/content/" + firstNew.id + "/withdraw",
+        "POST",
+        { revision: 2 },
+        authorized,
+      )
+    ).status,
+    204,
+  );
+  assert.deepEqual(await projection(), lastPublic);
+  assert.equal(
+    (await call("/content/" + firstNew.id, "GET", undefined, cookie)).status,
+    200,
+  );
+  assert.equal(
+    (
+      await call(
+        "/content/" + firstNew.id + "/publish",
+        "POST",
+        { revision: 2 },
+        authorized,
+      )
+    ).status,
+    204,
+  );
+  await pg.exec(
+    "ALTER TABLE " +
+      n +
+      ".audit_events ADD CONSTRAINT reject_delete_test CHECK(action <> 'draft.delete')",
+  );
+  assert.equal(
+    (
+      await call(
+        "/content/" + firstNew.id + "/delete",
+        "POST",
+        { revision: 2 },
+        authorized,
+      )
+    ).status,
+    503,
+  );
+  assert.equal(
+    (await projection()).filter((row) => row.id === String(firstNew.id)).length,
+    1,
+  );
+  assert.equal(
+    (await call("/content/" + firstNew.id, "GET", undefined, cookie)).status,
+    200,
+  );
+  await pg.exec(
+    "ALTER TABLE " + n + ".audit_events DROP CONSTRAINT reject_delete_test",
+  );
+  assert.equal(
+    (
+      await call(
+        "/content/" + firstNew.id + "/delete",
+        "POST",
+        { revision: 1 },
+        authorized,
+      )
+    ).status,
+    409,
+  );
+  assert.equal(
+    (
+      await call(
+        "/content/" + firstNew.id + "/delete",
+        "POST",
+        { revision: 2 },
+        authorized,
+      )
+    ).status,
+    204,
+  );
+  assert.equal(
+    (
+      await call(
+        "/content/" + firstNew.id + "/delete",
+        "POST",
+        { revision: 2 },
+        authorized,
+      )
+    ).status,
+    404,
+  );
+  assert.deepEqual(await projection(), lastPublic);
+  assert.equal(
+    (await call("/content/" + firstNew.id, "GET", undefined, cookie)).status,
+    404,
+  );
+  assert.equal(
+    (
+      await pg.query(
+        "SELECT count(*)::int AS n FROM " +
+          n +
+          ".revisions WHERE document_id=" +
+          firstNew.id,
+      )
+    ).rows[0].n,
+    2,
+  );
+  assert.equal(
+    (
+      await pg.query(
+        "SELECT count(*)::int AS n FROM " +
+          n +
+          ".audit_events WHERE action='draft.delete'",
+      )
+    ).rows[0].n,
+    1,
+  );
   assert.equal(
     (await call("/logout", "POST", undefined, authorized)).status,
     204,
@@ -915,7 +1096,7 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
       cookie: authorizedBrowserPrep.headers.get("set-cookie").split(";")[0],
       "x-csrf-token": (await authorizedBrowserPrep.json()).data.csrf,
     };
-    for (let i = 0; i < 7; i++)
+    for (let i = 0; i < 8; i++)
       assert.equal(
         (
           await call(
@@ -948,14 +1129,31 @@ test("真实 Node20 回环 HTTP、真实 PostgreSQL 会话和两篇原子发布"
       child.stdin.end(JSON.stringify({ origin: base, password }));
     });
     const saved = await pg.query(
-      "SELECT revision::int AS revision, markdown FROM " +
+      "SELECT revision::int AS revision, markdown, (deleted_at IS NOT NULL) AS deleted FROM " +
         n +
         ".documents WHERE slug='portal-stage-post-browser-go'",
     );
     assert.deepEqual(saved.rows, [
-      { revision: 2, markdown: "Synthetic edited from React." },
+      { revision: 3, markdown: "Synthetic edited from React.", deleted: true },
     ]);
     assert.deepEqual(await projection(), lastPublic);
+    assert.equal(
+      browserPublished?.find((row) => row.id === "7600110")?.markdown,
+      "Synthetic edited from React.",
+    );
+    assert.deepEqual(browserDeleted, lastPublic);
+    if (process.env.PORTAL_BROWSER_SYNTHETIC_PUBLISHED_OUT)
+      await writeFile(
+        process.env.PORTAL_BROWSER_SYNTHETIC_PUBLISHED_OUT,
+        JSON.stringify(browserPublished),
+        { flag: "wx", mode: 0o600 },
+      );
+    if (process.env.PORTAL_BROWSER_SYNTHETIC_DELETED_OUT)
+      await writeFile(
+        process.env.PORTAL_BROWSER_SYNTHETIC_DELETED_OUT,
+        JSON.stringify(browserDeleted),
+        { flag: "wx", mode: 0o600 },
+      );
   }
   if (process.env.PORTAL_SYNTHETIC_PROJECTION_OUT)
     await writeFile(

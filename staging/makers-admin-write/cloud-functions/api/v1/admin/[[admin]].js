@@ -10,9 +10,16 @@ import {
   stageRestoreRpc,
 } from "../../../lib/stage-admin/edge-cloud-stage-admin.js";
 
-import { makersStageWithdrawRpc } from "../../../lib/stage-admin/makers-publish.js";
+import {
+  makersStageWithdrawRpc,
+  makersStageNewDraftTransitionRpc,
+} from "../../../lib/stage-admin/makers-publish.js";
 
 const allowedRpc = new Map([
+  [
+    makersStageNewDraftTransitionRpc,
+    ["p_action", "p_actor", "p_expected_revision", "p_id", "p_now"],
+  ],
   [makersStageWithdrawRpc, ["p_actor", "p_expected_revision", "p_id", "p_now"]],
   [stageDraftsRpc, []],
   [stageDraftReadRpc, ["p_actor", "p_id"]],
@@ -157,6 +164,8 @@ export function createStageAdminGateway(
       enableSyntheticWithdrawal: env.PORTAL_STAGE_WITHDRAW_ENABLED === "1",
       enableSyntheticRestore: env.PORTAL_STAGE_RESTORE_ENABLED === "1",
       enableSyntheticDraft: env.PORTAL_STAGE_DRAFT_ENABLED === "1",
+      enableSyntheticNewDraftPublication:
+        env.PORTAL_STAGE_NEW_DRAFT_PUBLICATION_ENABLED === "1",
       client: {
         async rpc(name, args) {
           const permitted = allowedRpc.get(name);

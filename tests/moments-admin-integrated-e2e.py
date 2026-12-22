@@ -57,6 +57,7 @@ def verify(browser):
         url=ADMIN["API"]+"/api/v1/content/moment/moment-admin-integration"
         assert context.request.get(url).status==404
         page.get_by_role("button",name="发布快照").click()
+        page.get_by_label("确认操作").get_by_role("button", name="确认", exact=True).click()
         expect(page.get_by_role("status")).to_contain_text("已更新 API 发布快照")
         public=context.request.get(url)
         assert public.status==200,public.text()

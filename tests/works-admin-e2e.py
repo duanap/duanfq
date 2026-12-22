@@ -36,6 +36,7 @@ def e2e(browser):
     detail=harness.API+"/api/v1/content/project/work-fixture"
     assert page.request.get(detail).status==404
     page.get_by_role("button",name="发布快照").click()
+    page.get_by_label("确认操作").get_by_role("button", name="确认", exact=True).click()
     expect(status).to_contain_text("已更新 API 发布快照")
     item=page.request.get(detail).json()["data"]
     content=json.loads(item["markdown"])
@@ -56,6 +57,7 @@ def e2e(browser):
         expect(status).to_contain_text("草稿已保存")
     log("query-latest","较新日志","rc-2","2026-12-20")
     page.get_by_role("button",name="发布快照").click()
+    page.get_by_label("确认操作").get_by_role("button", name="确认", exact=True).click()
     expect(status).to_contain_text("已更新 API 发布快照")
     public=harness.API+"/api/v1/content/project-changelog/query-latest"
     assert json.loads(page.request.get(public).json()["data"]["markdown"])["project"]=="work-fixture"

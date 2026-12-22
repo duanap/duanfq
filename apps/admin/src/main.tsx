@@ -101,7 +101,9 @@ function App() {
   const [history, setHistory] = useState<Revision[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [info, setInfo] = useState({ message: "", error: false });
-  const [confirm, setConfirm] = useState<"withdraw" | "delete" | null>(null);
+  const [confirm, setConfirm] = useState<
+    "publish" | "withdraw" | "delete" | null
+  >(null);
   const [preview, setPreview] = useState(false);
   const [momentReady, setMomentReady] = useState(false);
   const publishingBlocked = tab === "moment" && !momentReady;
@@ -673,7 +675,7 @@ function App() {
                       <button
                         disabled={busy || changed || publishingBlocked}
                         type="button"
-                        onClick={() => void publish("publish")}
+                        onClick={() => setConfirm("publish")}
                       >
                         发布快照
                       </button>
@@ -717,9 +719,11 @@ function App() {
             {confirm && (
               <section className="confirmation" aria-label="确认操作">
                 <p>
-                  {confirm === "withdraw"
-                    ? "确认下架已发布内容？编辑中的草稿会保留。"
-                    : "确认删除这份草稿并撤回已发布内容？"}
+                  {confirm === "publish"
+                    ? "确认发布当前已保存的草稿版本？"
+                    : confirm === "withdraw"
+                      ? "确认下架已发布内容？编辑中的草稿会保留。"
+                      : "确认删除这份草稿并撤回已发布内容？"}
                 </p>
                 <button
                   disabled={busy}

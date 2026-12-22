@@ -1,5 +1,6 @@
 import type {
   CloudPublishRepository,
+  CloudDeleteDraftRepository,
   CloudWithdrawRepository,
 } from "./edge-cloud-admin-publish.ts";
 
@@ -7,12 +8,16 @@ import type {
 export const makersPublishRpc = "portal_publish_document_v1";
 export const makersStageWithdrawRpc = "portal_stage_withdraw_document_v1";
 
+export const makersStageNewDraftTransitionRpc =
+  "portal_stage_new_draft_transition_v1";
+
 type ParametersForTransition = Parameters<CloudPublishRepository>[0];
 type RpcParameters = {
   readonly p_id: number;
   readonly p_expected_revision: number;
   readonly p_actor: number;
   readonly p_now: number;
+  readonly p_action?: "publish" | "withdraw" | "delete";
 };
 
 export interface MakersPublishClient {
@@ -41,7 +46,31 @@ export function createMakersStageWithdrawRepository(
   return createTransition(makersStageWithdrawRpc, "withdrawn", options);
 }
 
-function createTransition<T extends "published" | "withdrawn">(
+export function createMakersStageNewDraftTransitions(options?: Options): {
+  publish: CloudPublishRepository;
+  withdraw: CloudWithdrawRepository;
+  deleteDraft: CloudDeleteDraftRepository;
+} {
+  return {
+    publish: createTransition(
+      makersStageNewDraftTransitionRpc,
+      "published",
+      options,
+    ),
+    withdraw: createTransition(
+      makersStageNewDraftTransitionRpc,
+      "withdrawn",
+      options,
+    ),
+    deleteDraft: createTransition(
+      makersStageNewDraftTransitionRpc,
+      "deleted",
+      options,
+    ),
+  };
+}
+
+function createTransition<T extends "published" | "withdrawn" | "deleted">(
   rpc: string,
   success: T,
   options?: Options,
@@ -77,6 +106,16 @@ function createTransition<T extends "published" | "withdrawn">(
         p_expected_revision: revision,
         p_actor: administratorId,
         p_now: now,
+        ...(rpc === makersStageNewDraftTransitionRpc
+          ? {
+              p_action:
+                success === "published"
+                  ? "publish"
+                  : success === "withdrawn"
+                    ? "withdraw"
+                    : "delete",
+            }
+          : {}),
       });
     } catch {
       throw unavailable();

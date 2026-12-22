@@ -46,11 +46,31 @@ def main():
             page.get_by_role("button", name="保存草稿", exact=True).click()
         assert edited.value.status == 200
         expect(page.get_by_text("草稿已保存")).to_be_visible()
+        confirmation=page.get_by_role("region",name="确认操作")
+        page.get_by_role("button",name="发布快照").click()
+        expect(confirmation).to_contain_text("确认发布当前已保存")
+        confirmation.get_by_role("button",name="取消",exact=True).click()
+        expect(confirmation).to_have_count(0)
+        page.get_by_role("button",name="发布快照").click()
+        with page.expect_response(lambda response: response.request.method=="POST" and response.url.endswith("/7600110/publish")) as publication:
+            confirmation.get_by_role("button",name="确认",exact=True).click()
+        assert publication.value.status==204
+        expect(page.get_by_text("已更新 API 发布快照",exact=False)).to_be_visible()
+        page.get_by_role("button",name="删除",exact=True).click()
+        expect(confirmation).to_contain_text("确认删除这份草稿")
+        confirmation.get_by_role("button",name="取消",exact=True).click()
+        expect(page.get_by_role("button",name=title,exact=False)).to_be_visible()
+        page.get_by_role("button",name="删除",exact=True).click()
+        with page.expect_response(lambda response: response.request.method=="POST" and response.url.endswith("/7600110/delete")) as deletion:
+            confirmation.get_by_role("button",name="确认",exact=True).click()
+        assert deletion.value.status==204
+        expect(page.get_by_text("已删除草稿",exact=True)).to_be_visible()
+        expect(page.get_by_role("button",name=title,exact=False)).to_have_count(0)
         page.get_by_role("button", name="退出登录").click()
         expect(page.get_by_role("button", name="登录", exact=True)).to_be_visible()
         context.close()
         browser.close()
-    print("原 React 管理端：登录、翻页、新建、刷新读回、编辑及退出通过")
+    print("原 React 管理端：翻页、新建、刷新读回、编辑、确认发布和软删除通过")
 
 
 if __name__ == "__main__":

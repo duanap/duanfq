@@ -15,6 +15,10 @@ function budget(sql) {
   return sql;
 }
 
+export function makersManagedNewDraftTransitionSql() {
+  return budget(scoped(clean(read("./makers-stage-new-draft-transition-v1.sql"))));
+}
+
 export function makersManagedStageDraftEditSql() {
   return budget(scoped(clean(read("./makers-stage-draft-edit-v1.sql"))));
 }

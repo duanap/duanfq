@@ -10,6 +10,7 @@ import { createCloudAdminPublishEntry } from "./edge-cloud-admin-publish.ts";
 import {
   createMakersPublishRepository,
   createMakersStageWithdrawRepository,
+  createMakersStageNewDraftTransitions,
 } from "./makers-publish.ts";
 import { createMakersWebSessions } from "./makers-web-session.ts";
 import { createWebSessionGate, WebSessionError } from "./web-session.ts";
@@ -116,6 +117,8 @@ const stageDraftPath =
   /^\/api\/v1\/admin\/content\/(7600011|7600012|76001(?:0[1-9]|1[0-9]|20))$/;
 const stageHistoryPath =
   /^\/api\/v1\/admin\/content\/(7600011|7600012)\/revisions$/;
+const stageNewPublicationPath =
+  /^\/api\/v1\/admin\/content\/76001(?:0[1-9]|1[0-9]|20)\/(publish|withdraw|delete)$/;
 const stagePublicationPath =
   /^\/api\/v1\/admin\/content\/(7600011|7600012)\/(publish|withdraw)$/;
 
@@ -129,6 +132,7 @@ interface StageOptions {
   readonly enableSyntheticWithdrawal?: boolean;
   readonly enableSyntheticRestore?: boolean;
   readonly enableSyntheticDraft?: boolean;
+  readonly enableSyntheticNewDraftPublication?: boolean;
   // The platform binding supplies the service-only client, never a browser value.
   readonly client: {
     rpc(
@@ -208,6 +212,14 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
           }),
         }
       : {}),
+  });
+
+  const newDraftTransition = createCloudAdminPublishEntry({
+    enabled:
+      options.enableSyntheticDraft === true &&
+      options.enableSyntheticNewDraftPublication === true,
+    session,
+    ...createMakersStageNewDraftTransitions({ enabled: true, client }),
   });
 
   async function booleanRpc(
@@ -675,6 +687,8 @@ export function createCloudStageAdminEntry(options?: StageOptions) {
     if (url.pathname === draftCollectionPath)
       return collection(request, url, at);
     if (stagePublicationPath.test(url.pathname)) return publish(request);
+    if (stageNewPublicationPath.test(url.pathname))
+      return newDraftTransition(request);
     const restorePath = stageRestorePath.exec(url.pathname);
     if (restorePath) return restore(request, restorePath[1]!, at);
     const draftPath = stageDraftPath.exec(url.pathname);
