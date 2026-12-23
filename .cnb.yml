@@ -30,7 +30,16 @@
             corepack pnpm check:offline
             corepack pnpm build
             corepack pnpm check:package
-            python -B tests/server-publish-e2e.py
+            COMMIT="$(git rev-parse HEAD)"
+            PUB_TEST="$(mktemp -d)/publication-source"
+            git worktree add --detach "$PUB_TEST" "$COMMIT"
+            (
+              cd "$PUB_TEST"
+              test "$(git rev-parse HEAD)" = "$COMMIT"
+              corepack pnpm install --offline --frozen-lockfile
+              test -z "$(git status --porcelain --untracked-files=all)"
+              python -B tests/server-publish-e2e.py
+            )
         - name: 浏览器功能与原版严格视觉门禁
           script: |
             set -eu
