@@ -137,7 +137,13 @@ small {
 }
 @media (max-width: 38rem) {
   .workspace {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace > section {
+    min-width: 0;
+  }
+  .workspace select {
+    max-width: 100%;
   }
   h1 {
     font-size: 1.45rem;

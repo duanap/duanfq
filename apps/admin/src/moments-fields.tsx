@@ -423,9 +423,9 @@ export default function MomentsFields({
                     }
                   >
                     <option value="">默认首张：{localImage.test(draft.photos[0]) ? "本站照片" : draft.photos[0]}</option>
-                    {[...new Set(draft.photos)].map((key) => (
+                    {[...new Set(draft.photos)].map((key, index) => (
                       <option key={key} value={key}>
-                        {key}
+                        {localImage.test(key) ? "本站照片 " + (index + 1) : key}
                       </option>
                     ))}
                   </select>
