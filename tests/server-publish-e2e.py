@@ -1,0 +1,64 @@
+"""Linux：真实 SQLite、Astro/React、回环探针和原子发布；不接生产域。"""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.request import urlopen
+import os
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "deploy")]
+from lifecycle_publish import stage_migration
+from portal_ops import init
+from portal_release_archive import _init as init_archive
+from publish_server_once import deliver
+from test_portal_ops import local_http
+
+
+def main():
+    if os.name != "posix":
+        raise SystemExit("Linux is required for an actual atomic link switch")
+    scratch = ROOT / "test-results"
+    scratch.mkdir(exist_ok=True)
+    source = """
+    import {openStore} from './apps/api/src/db.ts';
+    import {hashPassword} from './apps/api/src/auth.ts';
+    const store=openStore(process.argv[1]), now=Date.now();
+    try {
+      const admin=store.createFirstAdmin('test-owner',await hashPassword('private-synthetic-fixture'));
+      const initial=store.siteSettings.draft();
+      const draft=store.siteSettings.change(initial.revision,initial.settings,admin,now);
+      store.siteSettings.publish(draft.revision,admin,now);
+      const blog=store.createDraft({kind:'post',slug:'tested-server-worker',
+        title:'本机出版流水线回归',markdown:'无需云服务的真实 SQLite 发布内容。'},admin,now);
+      store.publish(blog.id,blog.revision,admin,now);
+    } finally { store.close(); }
+    """
+    with TemporaryDirectory(prefix="portal-local-auto-",dir=scratch) as tmp:
+        lab=Path(tmp)
+        seed=lab/"seed.sqlite"
+        subprocess.run(["node","--disable-warning=ExperimentalWarning","--input-type=module","-e",source,str(seed)],
+                       cwd=ROOT,check=True)
+        db=lab/"content.sqlite"
+        stage_migration(seed,db)
+        root=lab/"release-root"
+        archive=lab/"archive"
+        media=lab/"media"
+        media.mkdir()
+        init(root)
+        init_archive(archive)
+        with local_http(root/"current") as front:
+            result=deliver(db,media,root,archive,front,front+"/health",workspace=lab/"worker")
+            assert result["status"]=="ready" and result["current"]
+            with urlopen(front+"/blog/tested-server-worker/",timeout=4) as page:
+                assert page.status==200 and "本机出版流水线回归" in page.read().decode()
+            assert (archive/"versions"/result["current"]/"artifact-manifest.json").is_file()
+            same=deliver(db,media,root,archive,front,front+"/health",workspace=lab/"worker")
+            assert same=={"status":"unchanged","release":result["current"]},same
+            assert len(list((root/"releases").iterdir()))==1
+        assert not list((lab/"worker").rglob("source.sqlite"))
+    print("Linux 本机发布验收：SQLite 已发布→真实构建→归档→原子生效，水位不变不重建。")
+
+
+if __name__ == "__main__":
+    main()

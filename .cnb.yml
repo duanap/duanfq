@@ -30,6 +30,7 @@
             corepack pnpm check:offline
             corepack pnpm build
             corepack pnpm check:package
+            python -B tests/server-publish-e2e.py
         - name: 浏览器功能与原版严格视觉门禁
           script: |
             set -eu

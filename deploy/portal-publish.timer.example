@@ -1,0 +1,11 @@
+# Opt-in timer on the portal server only. Nothing is enabled by CI.
+[Unit]
+Description=Check local portal publication watermarks
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

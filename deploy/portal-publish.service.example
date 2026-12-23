@@ -1,0 +1,17 @@
+# Optional. Copy only after the source, separate release roots and probes are verified.
+[Unit]
+Description=Build and switch personal portal snapshots on this server
+After=portal-api.service
+
+[Service]
+Type=oneshot
+User=portal
+Group=portal
+WorkingDirectory=/srv/portal/build
+Environment=PATH=/srv/portal/runtime/node/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 /srv/portal/build/scripts/publish_server_once.py --database /srv/portal/data/portal.sqlite --media /srv/portal/data/media --root /srv/portal/www --archive /srv/portal/archive --front-health http://127.0.0.1:18461/ --api-health http://127.0.0.1:18460/health
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+UMask=0077
+TimeoutStartSec=5min
