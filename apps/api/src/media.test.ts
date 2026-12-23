@@ -79,6 +79,33 @@ test("真实图片上传、内容验明、去重、草稿隔离以及引用保�
     });
     assert.equal(preview.statusCode, 200, preview.body);
     assert.equal(preview.headers["content-type"], "image/png");
+    const contentImage = "/api/v1/content-image/" + id;
+    const details = "/api/v1/admin/content";
+    const draftMoment = await app.inject({
+      method: "POST", url: details, headers: staff,
+      payload: { kind: "moment", slug: "server-photo", title: "服务器照片",
+        markdown: ["---", JSON.stringify({ photos: ["server-image-" + id] }), "---", "同站照片。"].join("\n") },
+    });
+    assert.equal(draftMoment.statusCode, 201, draftMoment.body);
+    const moment = draftMoment.json().data;
+    const change = (action: string) => app.inject({
+      method: "POST", url: details + "/" + moment.id + "/" + action, headers: staff,
+      payload: { revision: moment.revision },
+    });
+    assert.equal((await app.inject({ url: contentImage })).statusCode, 404);
+    assert.equal((await change("publish")).statusCode, 204);
+    const releasedImage = await app.inject({ url: contentImage });
+    assert.equal(releasedImage.statusCode, 200);
+    assert.equal(releasedImage.headers["cache-control"], "private, no-store");
+    assert.deepEqual(releasedImage.rawPayload, preview.rawPayload);
+    assert.equal((await app.inject({ url: path })).statusCode, 404);
+    assert.equal((await change("withdraw")).statusCode, 204);
+    const withdrawnImage = await app.inject({ url: contentImage, headers: {
+      "if-none-match": String(releasedImage.headers.etag),
+    } });
+    assert.equal(withdrawnImage.statusCode, 404);
+    assert.match(String(withdrawnImage.headers["cache-control"]), /\bno-store\b/);
+    assert.equal((await app.inject({ url: admin + "/" + id + "/preview", headers: staff })).statusCode, 200);
     const pub = () =>
       app.inject({
         method: "PUT",

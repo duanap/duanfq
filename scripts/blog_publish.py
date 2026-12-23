@@ -19,6 +19,7 @@ BLOG = ROOT / "src" / "content"
 TZ = timezone(timedelta(hours=8))
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 COVER = re.compile(r"[a-z0-9][a-z0-9-]{0,95}\Z")
+SERVER_IMAGE = re.compile(r"server-image-([0-9a-f]{64})\Z")
 FRONT = re.compile(r"\A---\n([\s\S]+?)\n---\n")
 CATEGORIES = ("设计", "开发", "随笔")
 MAX_POSTS = 300
@@ -101,9 +102,9 @@ def normalize(row):
     cover = meta["cover"]
     if not isinstance(cover, str) or cover and (
         not COVER.fullmatch(cover) or
-        not valid_cover(cover)
+        not (SERVER_IMAGE.fullmatch(cover) or valid_cover(cover))
     ):
-        raise PublishError(f"{slug} 封面不在仓库现有浅深色资源中")
+        raise PublishError(f"{slug} 封面不是服务器图片或仓库现有浅深色资源")
     desc = meta["description"]
     if desc != "":
         desc = text(desc, 450, "摘要")

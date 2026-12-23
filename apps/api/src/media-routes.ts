@@ -178,13 +178,17 @@ export async function mediaRoutes(
     request: FastifyRequest<{ Params: Id }>,
     reply: FastifyReply,
     isAdmin: boolean,
+    publishedContentOnly = false,
   ) {
+    if (publishedContentOnly) privateResponse(reply);
     if (isAdmin) {
       privateResponse(reply);
       authorizeRead(request);
     }
     const found = store.media.get(request.params.id);
-    if (!found || (!isAdmin && !found.visible)) return fail(404, "图片不存在");
+    if (!found || (!isAdmin && (publishedContentOnly
+      ? !store.publishedMediaReferenced(request.params.id)
+      : !found.visible))) return fail(404, "图片不存在");
     const body = await file.read(found.id);
     if (body.length !== found.servedBytes) return fail(503, "图片暂不可用");
     const etag = '"' + imageHash(body) + '"';
@@ -192,7 +196,7 @@ export async function mediaRoutes(
       .type(found.mime)
       .header("ETag", etag)
       .header("Content-Security-Policy", "default-src 'none'; sandbox");
-    if (!isAdmin)
+    if (!isAdmin && !publishedContentOnly)
       reply.header("Cache-Control", "public, max-age=300, must-revalidate");
     if (request.headers["if-none-match"] === etag)
       return reply.code(304).send();
@@ -207,5 +211,10 @@ export async function mediaRoutes(
     "/api/v1/media/:id",
     { schema: { params } },
     async (request, reply) => read(request, reply, false),
+  );
+  app.get<{ Params: Id }>(
+    "/api/v1/content-image/:id",
+    { schema: { params } },
+    async (request, reply) => read(request, reply, false, true),
   );
 }

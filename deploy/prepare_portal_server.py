@@ -38,10 +38,13 @@ def build_admin(out: Path, node: str):
 
 def copy_runtime(target: Path):
     target.mkdir(mode=0o700)
+    runtime = ROOT / "apps/api/src"
+    # Exclude the dormant serverless adapters from the deployed server tree.
     files = (*API_FILES, *(
         path.relative_to(ROOT).as_posix()
-        for path in sorted((ROOT / "apps/api/src").glob("*.ts"))
+        for path in sorted(runtime.glob("*.ts"))
         if not path.name.endswith(".test.ts")
+        and not path.name.startswith(("makers-", "edge-", "imgbed-"))
     ))
     for name in files:
         source = ops.existing(ROOT / name, directory=False)
@@ -81,6 +84,8 @@ def prepare(candidate, output, node, *, mode, builder=build_admin, verify_receip
     commit = get_head()
     if report["format"] != 2 or item["mode"] != mode or item["sourceCommit"] != commit:
         raise ops.OpsError("必须使用本次干净源码的同模式新版严格收据")
+    if report.get("mediaReferences", {}).get("permanent"):
+        raise ops.OpsError("服务器候选不能依赖第三方图床引用")
     for page in REQUIRED:
         ops.existing(source / "site" / page, directory=False)
     with ops.output_lock(target), ops.staged(target) as staging:

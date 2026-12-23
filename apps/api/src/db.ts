@@ -5,6 +5,7 @@ import {
 } from "./site-settings.ts";
 import { publicationSchedule, scheduleMigration } from "./schedule.ts";
 import { createMediaIndex, mediaMigration } from "./media.ts";
+import { contentImageIds } from "./content-images.ts";
 import { DatabaseSync } from "node:sqlite";
 import { adminOverview } from "./admin-overview.ts";
 import { isAbsolute } from "node:path";
@@ -123,8 +124,12 @@ export function openStore(path: string) {
       throw error;
     }
   }
+  const media = createMediaIndex(db, transaction);
   function publishRow(id: number, rev: number, admin: number, now: number) {
     const row = active(id, rev);
+    if (contentImageIds(row.kind, row.markdown).some((image) => !media.get(image))) {
+      throw new DataError("missing");
+    }
     const existing = db
       .prepare("SELECT revision FROM published WHERE document_id=?")
       .get(id);
@@ -148,7 +153,16 @@ export function openStore(path: string) {
     schedule,
     siteSettings: siteSettingsStore(db, transaction),
     interactions: openInteractions(db, transaction),
-    media: createMediaIndex(db, transaction),
+    media,
+    publishedMediaReferenced: (image: string) => {
+      const rows = db
+        .prepare("SELECT kind,markdown FROM published WHERE kind IN ('post','moment') AND instr(markdown,?)>0")
+        .iterate("server-image-" + image);
+      for (const row of rows) {
+        if (contentImageIds(String(row.kind), String(row.markdown)).includes(image)) return true;
+      }
+      return false;
+    },
     overview: adminOverview(db),
     close: () => db.close(),
     admin: (username: string) =>

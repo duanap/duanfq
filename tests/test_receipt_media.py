@@ -1,5 +1,8 @@
 """只读四份合成快照；不建站、不启动网络或载入任何真实内容。"""
 import copy
+from contextlib import closing
+from hashlib import sha256
+import sqlite3
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -89,6 +92,36 @@ class MediaReceiptTests(unittest.TestCase):
         self.write()
         with self.assertRaisesRegex(PublishError, "永久主图"):
             self.collect(origin=None)
+
+    def test_server_content_receipt_needs_sqlite_index_and_private_safe_bytes(self):
+        asset = "9" * 64
+        snapshots = copy.deepcopy(self.snapshots)
+        snapshots["blog"]["posts"][0]["cover"] = "server-image-" + asset
+        snapshots["moments"]["moments"][0]["photos"] = ["server-image-" + asset]
+        snapshots["moments"]["moments"][0]["cover"] = "server-image-" + asset
+        snapshots["works"]["projects"][0]["gallery"] = ["board"]
+        self.write(snapshots)
+        media = self.folder.parent / "private-media"
+        media.mkdir()
+        database = self.folder.parent / "index.sqlite"
+        safe = media / (asset + ".safe")
+        safe.write_bytes(b"safe-media")
+        original = media / (asset + ".original")
+        original.write_bytes(b"not the served file")
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("CREATE TABLE image_media(id TEXT PRIMARY KEY, served_bytes INTEGER)")
+            db.execute("INSERT INTO image_media VALUES (?, ?)", (asset, safe.stat().st_size))
+        options = {"server_db": database, "media_dir": media}
+        self.assertEqual(collect_media_references(self.folder, **options)["server"],
+                         {asset: sha256(b"safe-media").hexdigest()})
+        with self.assertRaisesRegex(PublishError, "服务器媒体目录"):
+            collect_media_references(self.folder)
+        safe.unlink()
+        with self.assertRaisesRegex(PublishError, "服务器公开图片"):
+            collect_media_references(self.folder, **options)
+        safe.write_bytes(b"wrong length")
+        with self.assertRaisesRegex(PublishError, "服务器公开图片"):
+            collect_media_references(self.folder, **options)
 
     def test_private_unknown_or_missing_managed_structure_fails_closed(self):
         for key, change in (

@@ -47,11 +47,20 @@ class ServerSiteTests(unittest.TestCase):
         self.assertEqual(result["status"], "prepared-not-deployed")
         self.assertTrue((self.target / "site/admin/index.html").is_file())
         self.assertTrue((self.target / "api/apps/api/src/server.ts").is_file())
+        self.assertTrue((self.target / "api/apps/api/src/content-images.ts").is_file())
+        for module in ("imgbed-upload.ts", "makers-publish.ts", "edge-cloud-admin-publish.ts"):
+            self.assertFalse((self.target / "api/apps/api/src" / module).exists())
         self.assertFalse((self.target / "site/api").exists())
         self.assertFalse((self.target / "site/SERVER-BUNDLE.json").exists())
         self.assertTrue((self.target / "SERVER-BUNDLE.json").is_file())
         with self.assertRaises(portal_ops.OpsError):
             self.call()
+
+    def test_external_imgbed_reference_is_not_a_pure_server_bundle(self):
+        self.report["mediaReferences"] = {"permanent": ["https://imgbed.example.invalid/image.png"]}
+        with self.assertRaisesRegex(portal_ops.OpsError, "第三方图床"):
+            self.call()
+        self.assertFalse(self.target.exists())
 
     def test_preview_is_not_a_production_candidate(self):
         with self.assertRaisesRegex(portal_ops.OpsError, "同模式"):

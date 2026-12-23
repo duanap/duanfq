@@ -17,7 +17,7 @@ from blog_publish import (
     BLOG, FRONT, MAX_POSTS, MAX_TOTAL_BYTES, PRIVATE_PARTS, ROOT, TZ,
     PublishError, assert_schema, db_input, dest_path, encode, published_date,
     read_db, read_snapshot as read_blog_snapshot, slug_ok, text, unique_object,
-    valid_cover, COVER,
+    valid_cover, COVER, SERVER_IMAGE,
 )
 
 
@@ -56,9 +56,9 @@ def normalize(row):
     tags = list(dict.fromkeys(text(tag, 32, "标签") for tag in tags))
     photos = meta["photos"]
     if not isinstance(photos, list) or len(photos) > 9 or any(
-        not isinstance(key, str) or not COVER.fullmatch(key) or not valid_cover(key) for key in photos
+        not isinstance(key, str) or not COVER.fullmatch(key) or not (SERVER_IMAGE.fullmatch(key) or valid_cover(key)) for key in photos
     ):
-        raise PublishError(f"{slug} 动态照片必须是仓库内现有安全素材")
+        raise PublishError(f"{slug} 动态照片必须是服务器图片或仓库内现有安全素材")
     cover = meta["cover"]
     if not isinstance(cover, str) or cover and cover not in photos:
         raise PublishError(f"{slug} 动态封面只能选用同一条动态的照片")

@@ -175,7 +175,7 @@ def stage_inputs(frozen,directory,*,node,env,mode=None,allow_legacy_site=False,s
     return fingerprint,manifest
 
 
-def build_candidate(database,path,*,node="node",live=False,allow_legacy_site=False,mode=None,source_commit=None,release_id=None,include_media=False,imgbed_origin=None):
+def build_candidate(database,path,*,node="node",live=False,allow_legacy_site=False,mode=None,source_commit=None,release_id=None,include_media=False,imgbed_origin=None,media_dir=None):
     out=target(path)
     lock=out.parent/("."+out.name+".lifecycle-lock")
     lock.mkdir()
@@ -199,7 +199,7 @@ def build_candidate(database,path,*,node="node",live=False,allow_legacy_site=Fal
                 if manifest is None:
                     raise PublishError("媒体回执只能来自同一份严格公开快照")
                 from receipt_media import collect_media_references
-                media=collect_media_references(root/"inputs",imgbed_origin=imgbed_origin)
+                media=collect_media_references(root/"inputs",imgbed_origin=imgbed_origin,server_db=frozen,media_dir=media_dir)
             astro_package=ROOT/"node_modules/astro"
             info=astro_package/"package.json"
             if not info.is_file():

@@ -2,7 +2,6 @@ import MomentsFields from "./moments-fields";
 import SiteEditor from "./site-editor";
 import PublishTime from "./publish-time";
 import MediaLibrary from "./media-library";
-import DraftImageUpload from "./draft-image-upload";
 import Moderation from "./moderation";
 import Overview from "./overview";
 import { useEffect, useState } from "react";
@@ -605,12 +604,7 @@ function App() {
                       onChange={(markdown) => setForm({ ...form, markdown })}
                       disabled={busy}
                       onValidityChange={setMomentReady}
-                    />
-                    <DraftImageUpload
-                      key={`moment-media-${entry?.id ?? "new"}`}
-                      csrf={csrf}
-                      request={request}
-                      onUnauthorized={() => setCsrf(null)}
+                      upload={{ csrf, request, onUnauthorized: () => setCsrf(null) }}
                     />
                   </>
                 ) : isWorksKind(tab) ? (

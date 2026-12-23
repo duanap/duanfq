@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
+import DraftImageUpload from "./draft-image-upload";
 
 export const momentPhotoKeys = [
   "article",
@@ -25,6 +26,7 @@ export const momentPhotoKeys = [
 ] as const;
 
 const photoAllowlist = new Set<string>(momentPhotoKeys);
+const localImage = /^server-image-[0-9a-f]{64}$/;
 const allowedMeta = new Set(["date", "tags", "photos", "cover"]);
 const header = /^---\n([\s\S]+?)\n---\n/;
 const metadataControls = /[\u0000-\u001f\u007f]/;
@@ -43,6 +45,7 @@ export type MomentFieldsProps = {
   disabled?: boolean;
   dateFallback?: string;
   onValidityChange?: (ready: boolean) => void;
+  upload?: Omit<ComponentProps<typeof DraftImageUpload>, "onAttach">;
 };
 
 export function todayMomentDate(now = new Date()) {
@@ -88,9 +91,9 @@ function checkMeta(value: MomentFieldsValue) {
   if (new Set(tags).size !== tags.length) return "标签请勿重复。";
   if (
     value.photos.length > 9 ||
-    value.photos.some((key) => !photoAllowlist.has(key))
+    value.photos.some((key) => !photoAllowlist.has(key) && !localImage.test(key))
   )
-    return "照片只能选择现有公开素材，最多 9 张。";
+    return "照片可上传到本站或使用内置素材，最多 9 张。";
   if (value.cover && !value.photos.includes(value.cover))
     return "封面必须是本条动态已选的照片。";
   return null;
@@ -197,6 +200,7 @@ export default function MomentsFields({
   disabled = false,
   dateFallback,
   onValidityChange,
+  upload,
 }: MomentFieldsProps) {
   const fallback = dateFallback ?? todayMomentDate();
   const [draft, setDraft] = useState(() => parseMomentFields(value, fallback));
@@ -341,7 +345,7 @@ export default function MomentsFields({
                 <ol aria-label="照片顺序">
                   {draft.photos.map((photo, index) => (
                     <li key={photo + ":" + index}>
-                      <span>{photo}</span>{" "}
+                      <span>{localImage.test(photo) ? "本站照片 " + (index + 1) : photo}</span>{" "}
                       <button
                         type="button"
                         disabled={index === 0}
@@ -402,6 +406,13 @@ export default function MomentsFields({
                     ))}
                 </select>
               </label>
+              {upload && draft.photos.length < 9 && (
+                <DraftImageUpload {...upload} onAttach={(reference) => {
+                  if (draft.photos.length >= 9) return false;
+                  if (!draft.photos.includes(reference)) change({ photos: [...draft.photos, reference] });
+                  return true;
+                }} />
+              )}
               {draft.photos.length > 0 && (
                 <label>
                   动态封面
@@ -411,7 +422,7 @@ export default function MomentsFields({
                       change({ cover: event.currentTarget.value })
                     }
                   >
-                    <option value="">默认首张：{draft.photos[0]}</option>
+                    <option value="">默认首张：{localImage.test(draft.photos[0]) ? "本站照片" : draft.photos[0]}</option>
                     {[...new Set(draft.photos)].map((key) => (
                       <option key={key} value={key}>
                         {key}

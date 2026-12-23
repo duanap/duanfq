@@ -1,9 +1,11 @@
 """对四份已公开规范快照编制独立的媒体引用清单，不扫描正文或网络。"""
+from contextlib import closing
+from hashlib import file_digest
 import json
 from pathlib import Path
 import re
 
-from blog_publish import PublishError, ROOT, unique_object
+from blog_publish import PublishError, ROOT, SERVER_IMAGE, path as absolute_path, read_db, unique_object
 
 
 ART = re.compile(r"[a-z][a-z0-9-]{0,62}")
@@ -62,13 +64,13 @@ def visible_rows(entries, managed, id_field, label):
         yield row
 
 
-def collect_media_references(inputs_dir, *, public_root=ROOT / "public", imgbed_origin=None):
+def collect_media_references(inputs_dir, *, public_root=ROOT / "public", imgbed_origin=None, server_db=None, media_dir=None):
     """Only call after snapshot digest validation, then attach the result to a private receipt."""
     if imgbed_origin is not None and (not isinstance(imgbed_origin, str) or not ORIGIN.fullmatch(imgbed_origin)):
         fail("已授权图床来源")
     content = read_public_inputs(Path(inputs_dir))
     root = Path(public_root).resolve()
-    local, permanent = set(), set()
+    local, permanent, server_ids = set(), set(), set()
 
     def file_ref(value, label):
         path = root / value[1:]
@@ -76,7 +78,7 @@ def collect_media_references(inputs_dir, *, public_root=ROOT / "public", imgbed_
             fail(label + "本地文件")
         local.add(value)
 
-    def image(value, label, *, empty=False):
+    def image(value, label, *, empty=False, server=False):
         if value == "" and empty:
             return
         if isinstance(value, dict):
@@ -88,6 +90,9 @@ def collect_media_references(inputs_dir, *, public_root=ROOT / "public", imgbed_
                 fail(label + "永久主图")
             permanent.add(url)
             return
+        if server and isinstance(value, str) and (match := SERVER_IMAGE.fullmatch(value)):
+            server_ids.add(match[1])
+            return
         if not isinstance(value, str) or not ART.fullmatch(value):
             fail(label + "素材标识")
         if value.startswith("scene") or value in {"board", "cards", "ocean"}:
@@ -97,11 +102,11 @@ def collect_media_references(inputs_dir, *, public_root=ROOT / "public", imgbed_
             for theme in ("light", "dark"):
                 file_ref(f"/assets/art/{theme}/{value}.{suffix}", label)
 
-    def gallery(values, label):
+    def gallery(values, label, *, server=False):
         if not isinstance(values, list):
             fail(label)
         for value in values:
-            image(value, label)
+            image(value, label, server=server)
 
     site = content["site"]
     try:
@@ -134,10 +139,10 @@ def collect_media_references(inputs_dir, *, public_root=ROOT / "public", imgbed_
 
         blog, moments, works = content["blog"], content["moments"], content["works"]
         for post in visible_rows(blog["posts"], blog["managed"], "id", "博客"):
-            image(post["cover"], "博客封面", empty=True)
+            image(post["cover"], "博客封面", empty=True, server=True)
         for moment in visible_rows(moments["moments"], moments["managed"], "id", "朋友圈"):
-            image(moment["cover"], "朋友圈封面", empty=True)
-            gallery(moment["photos"], "朋友圈照片")
+            image(moment["cover"], "朋友圈封面", empty=True, server=True)
+            gallery(moment["photos"], "朋友圈照片", server=True)
         for project in visible_rows(works["projects"], works["managedProjects"], "slug", "作品"):
             if project["visible"] is not True:
                 fail("作品公开状态")
@@ -146,4 +151,21 @@ def collect_media_references(inputs_dir, *, public_root=ROOT / "public", imgbed_
             gallery(project["gallery"], "作品画廊")
     except (KeyError, TypeError):
         fail("结构化媒体字段")
-    return {"format": 1, "local": sorted(local), "permanent": sorted(permanent)}
+    result = {"format": 1, "local": sorted(local), "permanent": sorted(permanent)}
+    if server_ids:
+        if server_db is None or media_dir is None or len(server_ids) > 3000:
+            fail("服务器媒体目录")
+        media = absolute_path(media_dir)
+        if not media.is_dir():
+            fail("服务器媒体目录")
+        verified = {}
+        with closing(read_db(server_db)) as conn:
+            for asset in sorted(server_ids):
+                row = conn.execute("SELECT served_bytes FROM image_media WHERE id=?", (asset,)).fetchone()
+                safe = absolute_path(media / (asset + ".safe"))
+                if not row or not safe.is_file() or safe.stat().st_size != row[0] or not 0 < row[0] <= 8 * 1024 * 1024:
+                    fail("服务器公开图片")
+                with safe.open("rb") as stream:
+                    verified[asset] = file_digest(stream, "sha256").hexdigest()
+        result["server"] = verified
+    return result

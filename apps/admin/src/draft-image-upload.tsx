@@ -13,12 +13,16 @@ export default function DraftImageUpload({
   request,
   csrf,
   onUnauthorized,
+  onAttach,
 }: {
   request: <T>(path: string, options?: RequestInit) => Promise<T>;
   csrf: string;
   onUnauthorized: () => void;
+  onAttach?: (reference: string) => boolean;
 }) {
   const inFlight = useRef<AbortController | null>(null);
+  const attach = useRef(onAttach);
+  attach.current = onAttach;
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState("");
   const [status, setStatus] = useState({ message: "", error: false });
@@ -64,6 +68,10 @@ export default function DraftImageUpload({
         return;
       }
       setPreview("/api/v1/admin/media/" + id + "/preview");
+      if (attach.current?.("server-image-" + id)) {
+        setStatus({ message: "已附到当前草稿，请保存。发布前不会通过内容链接公开。", error: false });
+        return;
+      }
       setStatus({
         message: duplicate
           ? visible === 1
@@ -101,7 +109,7 @@ export default function DraftImageUpload({
           }}
         />
       </label>
-      <p>上传后只存媒体库，不自动修改草稿或公开图片。</p>
+      <p>{onAttach ? "上传到本站媒体库并添加到本条内容；保存草稿不会公开图片。" : "上传后只存媒体库，不自动修改草稿或公开图片。"}</p>
       <div aria-live="polite" className={status.error ? "error" : undefined}>
         {status.message}
       </div>
