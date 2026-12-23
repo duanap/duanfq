@@ -31,12 +31,16 @@
             corepack pnpm build
             corepack pnpm check:package
             COMMIT="$(git rev-parse HEAD)"
+            SOURCE="$(pwd -P)"
             PUB_TEST="$(mktemp -d)/publication-source"
             git worktree add --detach "$PUB_TEST" "$COMMIT"
+            for PROJECT in . apps/api apps/admin; do
+              test -d "$SOURCE/$PROJECT/node_modules"
+              ln -s "$SOURCE/$PROJECT/node_modules" "$PUB_TEST/$PROJECT/node_modules"
+            done
             (
               cd "$PUB_TEST"
               test "$(git rev-parse HEAD)" = "$COMMIT"
-              corepack pnpm install --offline --frozen-lockfile
               test -z "$(git status --porcelain --untracked-files=all)"
               python -B tests/server-publish-e2e.py
             )
