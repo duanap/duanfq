@@ -1,0 +1,24 @@
+# Render under a new dedicated service name. Do not overwrite an existing site unit.
+[Unit]
+Description=Personal portal Fastify API
+After=network.target
+
+[Service]
+Type=simple
+User=portal
+Group=portal
+WorkingDirectory=/srv/portal/api/current/apps/api
+EnvironmentFile=/srv/portal/config/api.env
+ExecStart=/srv/portal/runtime/node/bin/node src/server.ts
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/srv/portal/data
+UMask=0077
+TimeoutStopSec=12
+
+[Install]
+WantedBy=multi-user.target

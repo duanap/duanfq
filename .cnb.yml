@@ -1,0 +1,44 @@
+# Isolated checks only. No deployment, secrets, tags or paid runner.
+"dev/portal-v2-cnb-migration":
+  push:
+    - name: portal-server-validation
+      docker:
+        image: python:3.12-bookworm
+      runner:
+        tags:
+          - cnb:arch:amd64
+      stages:
+        - name: 安装锁定的工具和依赖
+          script: |
+            set -eu
+            NODE_VERSION=22.23.4
+            NODE_ARCHIVE="node-v$NODE_VERSION-linux-x64.tar.xz"
+            TOOL_ROOT="$(mktemp -d)"
+            export TOOL_ROOT
+            curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/$NODE_ARCHIVE" -o "$TOOL_ROOT/$NODE_ARCHIVE"
+            curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt" -o "$TOOL_ROOT/SHASUMS256.txt"
+            (cd "$TOOL_ROOT" && grep -E "  $NODE_ARCHIVE$" SHASUMS256.txt | sha256sum -c)
+            tar -xJf "$TOOL_ROOT/$NODE_ARCHIVE" -C "$TOOL_ROOT"
+            printf '%s\n' "$TOOL_ROOT/node-v$NODE_VERSION-linux-x64/bin" > "$(git rev-parse --git-path portal-cnb-node-bin)"
+            export PATH="$(cat "$(git rev-parse --git-path portal-cnb-node-bin)"):$PATH"
+            test "$(node --version)" = "v$NODE_VERSION"
+            corepack pnpm install --frozen-lockfile
+        - name: 类型、静态检查、API、SQLite 与运维回归
+          script: |
+            set -eu
+            export PATH="$(cat "$(git rev-parse --git-path portal-cnb-node-bin)"):$PATH"
+            corepack pnpm check:offline
+            corepack pnpm build
+            corepack pnpm check:package
+        - name: 浏览器功能与原版严格视觉门禁
+          script: |
+            set -eu
+            export PATH="$(cat "$(git rev-parse --git-path portal-cnb-node-bin)"):$PATH"
+            BASELINE="$(cat tests/baseline.txt)"
+            git cat-file -e "$BASELINE^{commit}" || git fetch --no-tags --depth=1 origin "$BASELINE"
+            apt-get update
+            apt-get install -y --no-install-recommends fonts-noto-cjk
+            python -m pip install --requirement tests/requirements.txt
+            python -m playwright install --with-deps chromium
+            corepack pnpm test:e2e
+            corepack pnpm test:visual
