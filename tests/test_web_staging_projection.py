@@ -1,4 +1,6 @@
+from base64 import b64decode
 from copy import deepcopy
+from hashlib import sha256
 from pathlib import Path
 import json
 import sys
@@ -8,7 +10,8 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from rehearse_web_staging import (
     PUBLISH_WINDOW, PROJECTION_STATES, STAGE_FIXTURE, BROWSER_POST_ID,
-    BROWSER_FIXTURE, PublishError, staging_inputs,
+    BROWSER_FIXTURE, IMAGE_DRAFT_PREFIX, IMAGE_MOMENT_ID, IMGBED_FIXTURE_ORIGIN,
+    PublishError, imgbed_evidence, staging_inputs,
     validated_projection, validate_output,
 )
 
@@ -52,8 +55,8 @@ class ProjectionTests(unittest.TestCase):
 
     def test_only_expected_withdrawn_state_accepted_without_sample_fallback(self):
         for state, keys in PROJECTION_STATES.items():
-            if state == "browser-published":
-                continue  # This state additionally requires the exact real browser fixture.
+            if state == "browser-published" or state.startswith("moment-imgbed-"):
+                continue  # These states have dedicated evidence tests below.
             rows = [row for row in self.rows if int(row["id"]) in keys]
             with self.subTest(state=state):
                 fixture = staging_inputs(self.validate(rows, state=state))
@@ -68,6 +71,42 @@ class ProjectionTests(unittest.TestCase):
                             ("both",[]),("all-withdrawn",self.rows),("bogus",[])]:
             with self.subTest(state=state), self.assertRaises(PublishError):
                 self.validate(rows,state=state)
+
+    def test_image_states_require_proven_original_and_remove_it_on_withdrawal(self):
+        image = self.source.parent / "fixture.png"
+        pixels = b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK9sAAAAASUVORK5CYII="
+        )
+        image.write_bytes(pixels)
+        url = IMGBED_FIXTURE_ORIGIN + "/i/2026/12/p_" + "a" * 32 + ".png"
+        receipt = self.source.parent / "fixture-receipt.json"
+        row = {"format": 1, "kind": "imgbed_main", "url": url, "mime": "image/png",
+               "bytes": len(pixels), "sha256": sha256(pixels).hexdigest()}
+        receipt.write_text(json.dumps({**row, "sha256": "0" * 64}), encoding="utf-8")
+        with self.assertRaises(PublishError):
+            imgbed_evidence(receipt, image)
+        receipt.write_text(json.dumps(row), encoding="utf-8")
+        proven = imgbed_evidence(receipt, image)
+
+        for state in ("moment-imgbed-published", "moment-imgbed-withdrawn"):
+            with self.subTest(state=state):
+                keys = PROJECTION_STATES[state]
+                rows = [deepcopy(item) for item in self.rows if int(item["id"]) in keys]
+                for item in rows:
+                    if int(item["id"]) == IMAGE_MOMENT_ID:
+                        item.update(markdown=IMAGE_DRAFT_PREFIX + url, revision="2")
+                with self.assertRaises(PublishError):
+                    self.validate(rows, state=state)
+                projection = self.validate(rows, state=state, verified_moment_url=proven)
+                self.assertEqual(set(projection), keys)
+                snapshot = staging_inputs(projection, verified_moment_url=proven)
+                if IMAGE_MOMENT_ID in keys:
+                    self.assertEqual(snapshot["moments"]["moments"][0]["photos"],
+                                     [{"kind": "imgbed_main", "url": url}])
+                    self.assertEqual(snapshot["moments"]["moments"][0]["revision"], 2)
+                else:
+                    self.assertEqual(snapshot["moments"]["moments"], [])
+                    self.assertNotIn(url, json.dumps(snapshot))
 
     def test_rejects_a_withdrawn_route_even_if_the_renderer_emits_it(self):
         site = self.source.parent / "site"

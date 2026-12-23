@@ -4,7 +4,9 @@ const origin =
     ? null
     : __PORTAL_PREVIEW_IMGBED_ORIGIN__;
 const permanent = /^\/i\/20\d{2}\/(0[1-9]|1[0-2])\/p_[a-f0-9]{32}\.png$/;
-function previewPng(url: unknown): url is string {
+function previewPng(
+  url: unknown,
+): url is `https://imgbed-fixture.example.invalid/i/${string}.png` {
   return (
     origin === "https://imgbed-fixture.example.invalid" &&
     typeof url === "string" &&

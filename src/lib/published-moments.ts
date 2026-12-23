@@ -84,7 +84,7 @@ export function selectPublishedMoments(
       note.photos.length > 9
     )
       return refuse();
-    const photos = note.photos.map(resolveAsset);
+    const photos: (string | null)[] = note.photos.map(resolveAsset);
     const cover = note.cover === "" ? "" : resolveAsset(note.cover);
     if (
       !photos.every((photo): photo is string => typeof photo === "string") ||
