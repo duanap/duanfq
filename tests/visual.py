@@ -105,12 +105,11 @@ def capture(browser, files, path, theme, viewport, old):
                 return iterations !== Infinity;
             }).map(animation => animation.finished.catch(() => {})));
         }""")
-        if path in ("", "activity/blog"):
-            # 清除初次绘制的滤镜图层缓存，最终截图只在原有屏幕媒体下进行。
-            page.emulate_media(media="print")
-            page.wait_for_timeout(180)
-            page.emulate_media(media="screen")
-            page.wait_for_timeout(350)
+        # 清除初次绘制的滤镜图层缓存，最终截图只在原有屏幕媒体下进行。
+        page.emulate_media(media="print")
+        page.wait_for_timeout(180)
+        page.emulate_media(media="screen")
+        page.wait_for_timeout(350)
         page.wait_for_function("""([width, height]) => matchMedia('screen').matches &&
             devicePixelRatio === 1 && innerWidth === width && innerHeight === height &&
             [...document.images].every(img => !img.offsetWidth || !img.hasAttribute('src') ||

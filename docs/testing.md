@@ -12,6 +12,6 @@
 
 固定基准由 tests/baseline.txt 指向 Git 提交，运行前需具备完整历史。使用 tests/requirements.txt 中的 Playwright 与 Pillow，安装 Chromium 和中文字体。先完成前台构建，确保 dist 在整轮截图中保持不变。
 
-首页的作品和更新日志会按不同尺寸绘制相同的 board.webp 和 cards.webp。测试在两行就绪后按固定顺序放行两个原始请求，随后等待全部图片解码。Chromium 使用单个栅格线程，关闭局部栅格化。首页与博客列表在截图前通过媒体切换触发重绘，再确认已回到屏幕媒体、原视口和 1 倍像素比。冻结版与当前版执行相同步骤，不注入替代素材或样式。
+首页的作品和更新日志会按不同尺寸绘制相同的 board.webp 和 cards.webp。测试在两行就绪后按固定顺序放行两个原始请求，随后等待全部图片解码。Chromium 使用单个栅格线程，关闭局部栅格化。所有页面在截图前通过媒体切换触发重绘，再确认已回到屏幕媒体、原视口和 1 倍像素比。冻结版与当前版执行相同步骤，不注入替代素材或样式。
 
 正式复测前清除 VERIFY_STAGE_ONE 和 PORTAL_VISUAL_DIAGNOSTIC，仅用 PORTAL_VISUAL_REPORT 指定每轮独立目录。运行 python tests/visual.py。分别核验 32 组的全页、首屏、布局和资源错误，任何 RGB 像素不一致都会失败。独立目录可以避免上轮遗留的差异图干扰核查。
