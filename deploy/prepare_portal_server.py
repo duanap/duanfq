@@ -21,7 +21,7 @@ API_FILES = (
     "src/lib/site-contract.ts", "src/lib/admin-overview-contract.ts",
 )
 TEMPLATES = (
-    "portal-server.service.example",
+    "ecosystem.config.cjs",
     "portal-server.nginx.conf.example",
     "portal-server.env.example",
     "portal_ops.py",

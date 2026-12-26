@@ -32,11 +32,8 @@ jobs:
         run: corepack pnpm install --frozen-lockfile
       - name: 内容、格式、类型与单元检查
         run: |
-          corepack pnpm check:content
-          corepack pnpm lint
-          corepack pnpm format:check
-          corepack pnpm check
-          corepack pnpm test
+          corepack pnpm check:offline
+          python -B tests/server-publish-e2e.py
       - name: 构建并独立验包
         run: |
           corepack pnpm build

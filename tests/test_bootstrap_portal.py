@@ -44,6 +44,8 @@ class BootstrapTests(unittest.TestCase):
     def run_bootstrap(self, *, helper_result=None, published=1, build_result=None, **kwargs):
         def fake_migration(source, out):
             self.assertEqual(Path(source), self.database)
+            with closing(sqlite3.connect(source)) as original, closing(sqlite3.connect(out)) as target:
+                original.backup(target)
             migrated_database(out, published)
             return {"blog": {"migrated": ["legacy"], "alreadyPresent": []}}
 

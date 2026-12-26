@@ -168,6 +168,7 @@ def activate_release(
     *,
     pointer_fn=None,
     get_pointer_fn=None,
+    verify=None,
 ) -> dict:
     """把 current 指向新版本，previous 指向原 current；失败时恢复原指针。"""
     pointer_fn = pointer_fn or ops.pointer
@@ -188,6 +189,8 @@ def activate_release(
                 pointer_fn(root, "previous", next_previous)
                 switched_previous = True
             pointer_fn(root, "current", version)
+            if verify:
+                verify(version)
         except Exception as failure:
             try:
                 pointer_fn(root, "current", old)
@@ -241,7 +244,23 @@ def prune_releases(root: Path, keep: int, protect=()) -> list[str]:
     return removed
 
 
-def build_release(
+def verify_live(version):
+    front = ops.loopback(os.environ.get("PORTAL_FRONT_HEALTH", ""))
+    api = ops.loopback(os.environ.get("PORTAL_API_HEALTH", ""))
+    if front.path not in ("", "/") or api.path != "/health":
+        raise PublishError("请配置前台回环根地址和 API /health 探针")
+    ops.expect_json(front, "/" + ops.VERSION_FILE, {"version": version})
+    ops.expect_json(api, "/health", {"data": {"healthy": True}})
+
+
+def build_release(database, media_dir, release_root_dir, **options):
+    from blog_release_worker import acquire
+    root = release_root(release_root_dir)
+    with acquire(root):
+        return _build_release(database, media_dir, root, **options)
+
+
+def _build_release(
     database,
     media_dir,
     release_root_dir,
@@ -329,7 +348,10 @@ def build_release(
         validate_rendered(rendered)
         stage_release(root, rendered, version)
         if activate:
-            pointers = activate_release(root, version)
+            from publish_server_once import watermark
+            if watermark(database) != watermark(frozen):
+                raise PublishError("构建期间已发布内容发生变化，请重新发布")
+            pointers = activate_release(root, version, verify=verify_live)
             prune_releases(root, keep, protect=(pointers["current"], pointers["previous"]))
         else:
             pointers = {"current": None, "previous": None}

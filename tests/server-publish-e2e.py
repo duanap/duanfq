@@ -56,6 +56,28 @@ def main():
             same=deliver(db,media,root,archive,front,front+"/health",workspace=lab/"worker")
             assert same=={"status":"unchanged","release":result["current"]},same
             assert len(list((root/"releases").iterdir()))==1
+        import live_release
+        from unittest.mock import patch
+        live = lab / "live"
+        live_release.init_root(live)
+        with local_http(live / "current") as front, patch.dict(os.environ, {
+            "PORTAL_FRONT_HEALTH": front, "PORTAL_API_HEALTH": front + "/health",
+        }):
+            published = live_release.build_release(db, media, live)
+            assert published["status"] == "published"
+            with urlopen(front + "/blog/tested-server-worker/", timeout=4) as page:
+                assert "本机出版流水线回归" in page.read().decode()
+            assert (live / "current" / "admin" / "index.html").is_file()
+            original = os.readlink(live / "current")
+            os.environ["PORTAL_API_HEALTH"] = front + "/invalid"
+            try:
+                live_release.build_release(db, media, live)
+            except live_release.ops.OpsError as error:
+                assert "已恢复原指针" in str(error), error
+            else:
+                raise AssertionError("错误探针未阻止切换")
+            assert os.readlink(live / "current") == original
+            assert not os.path.lexists(live / "previous")
         assert not list((lab/"worker").rglob("source.sqlite"))
     print("Linux 本机发布验收：SQLite 已发布→真实构建→归档→原子生效，水位不变不重建。")
 
