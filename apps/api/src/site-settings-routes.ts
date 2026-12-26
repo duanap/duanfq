@@ -7,6 +7,7 @@ type Options = {
   now: () => number;
   authorizeRead: (r: FastifyRequest) => unknown;
   authorizeWrite: (r: FastifyRequest) => number;
+  onPublished?: () => void;
   fail: (status: number, message: string) => never;
 };
 const privateResponse = (reply: FastifyReply) =>
@@ -25,7 +26,7 @@ const body = (properties: Record<string, unknown>) => ({
 
 export function siteSettingsRoutes(
   app: FastifyInstance,
-  { store, now, authorizeRead, authorizeWrite, fail }: Options,
+  { store, now, authorizeRead, authorizeWrite, onPublished, fail }: Options,
 ) {
   const path = "/api/v1/admin/site-settings";
   app.get("/api/v1/site-settings", async (_request, reply) => {
@@ -89,9 +90,13 @@ export function siteSettingsRoutes(
     async (request, reply) => {
       privateResponse(reply);
       const admin = authorizeWrite(request);
-      return {
-        data: store.siteSettings.publish(request.body.revision, admin, now()),
-      };
+      const published = store.siteSettings.publish(
+        request.body.revision,
+        admin,
+        now(),
+      );
+      onPublished?.();
+      return { data: published };
     },
   );
 }

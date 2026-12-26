@@ -488,7 +488,7 @@ export default function SiteEditor({
     <section className="site-editor" aria-label="站点设置">
       <h2>站点设置</h2>
       <p>
-        配置支持草稿。发布后由隔离构建读取公开快照，不直接改
+        配置支持草稿。发布后由本机静态重建读取公开快照，不直接改
         DNS、正式站或备份资源。
       </p>
       <div className="actions" aria-label="设置分类">
@@ -544,7 +544,7 @@ export default function SiteEditor({
                   revision: current.revision,
                 });
                 await reload();
-              }, "已发布站点设置快照")
+              }, "已发布站点设置快照；静态站重建已排队。")
             }
           >
             发布站点设置

@@ -10,8 +10,6 @@ from blog_publish import PublishError, ROOT, SERVER_IMAGE, path as absolute_path
 
 ART = re.compile(r"[a-z][a-z0-9-]{0,62}")
 ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-ORIGIN = re.compile(r"https://(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?")
-IMAGE_PATH = re.compile(r"/i/20[0-9]{2}/(?:0[1-9]|1[0-2])/p_[a-f0-9]{32}\.(?:jpg|png|gif|webp)")
 FAVICONS = {"leaf": "leaf.svg", **{f"favicon-{size}": f"favicon-{size}.png" for size in (32, 180, 512)}}
 MUSIC = {f"/assets/audio/song{i}.mp3" for i in range(3)}
 INPUTS = {
@@ -64,13 +62,11 @@ def visible_rows(entries, managed, id_field, label):
         yield row
 
 
-def collect_media_references(inputs_dir, *, public_root=ROOT / "public", imgbed_origin=None, server_db=None, media_dir=None):
+def collect_media_references(inputs_dir, *, public_root=ROOT / "public", server_db=None, media_dir=None):
     """Only call after snapshot digest validation, then attach the result to a private receipt."""
-    if imgbed_origin is not None and (not isinstance(imgbed_origin, str) or not ORIGIN.fullmatch(imgbed_origin)):
-        fail("已授权图床来源")
     content = read_public_inputs(Path(inputs_dir))
     root = Path(public_root).resolve()
-    local, permanent, server_ids = set(), set(), set()
+    local, server_ids = set(), set()
 
     def file_ref(value, label):
         path = root / value[1:]
@@ -80,15 +76,6 @@ def collect_media_references(inputs_dir, *, public_root=ROOT / "public", imgbed_
 
     def image(value, label, *, empty=False, server=False):
         if value == "" and empty:
-            return
-        if isinstance(value, dict):
-            url = value.get("url")
-            if (set(value) != {"kind", "url"} or value["kind"] != "imgbed_main"
-                    or imgbed_origin is None or not isinstance(url, str)
-                    or not url.startswith(imgbed_origin + "/")
-                    or not IMAGE_PATH.fullmatch(url[len(imgbed_origin):])):
-                fail(label + "永久主图")
-            permanent.add(url)
             return
         if server and isinstance(value, str) and (match := SERVER_IMAGE.fullmatch(value)):
             server_ids.add(match[1])
@@ -151,7 +138,7 @@ def collect_media_references(inputs_dir, *, public_root=ROOT / "public", imgbed_
             gallery(project["gallery"], "作品画廊")
     except (KeyError, TypeError):
         fail("结构化媒体字段")
-    result = {"format": 1, "local": sorted(local), "permanent": sorted(permanent)}
+    result = {"format": 1, "local": sorted(local)}
     if server_ids:
         if server_db is None or media_dir is None or len(server_ids) > 3000:
             fail("服务器媒体目录")

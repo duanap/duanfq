@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { AdminOverview } from "../../../src/lib/admin-overview-contract.ts";
+import { disabledReleaseStatus } from "../../../src/lib/admin-overview-contract.ts";
 import { makeApp } from "./app.ts";
 import { hashPassword } from "./auth.ts";
 import { openStore } from "./db.ts";
@@ -58,6 +59,7 @@ test("工作台只对登录管理员开放，真实统计修订、审核与排�
     pending: { comments: 0, friends: 0, schedules: 0 },
     recent: [],
     scheduled: [],
+    release: disabledReleaseStatus(),
   });
   const content = (
     kind: "post" | "project" | "moment" | "category",

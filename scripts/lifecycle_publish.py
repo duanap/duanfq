@@ -38,8 +38,8 @@ def target(path):
     return out
 
 
-def stage_migration(database,path):
-    out=target(path)
+def migrate_chain(database, out):
+    """把旧作者稿合并迁移到指定新 SQLite；调用方须保证 out 为新输出路径。"""
     with TemporaryDirectory(prefix=".lifecycle-migration-",dir=out.parent) as temp:
         phase=Path(temp)
         blogs=phase/"blog.sqlite"
@@ -54,6 +54,11 @@ def stage_migration(database,path):
         # 硬链接只能创建新目标，且各单项步骤全部成功才转交。
         os.link(works,out)
     return {"blog":book,"moments":timeline,"works":portfolio}
+
+
+def stage_migration(database,path):
+    out=target(path)
+    return migrate_chain(database,out)
 
 
 def git_head(expected=None):
@@ -107,11 +112,17 @@ def validate_frozen(frozen):
         return file_digest(stream, "sha256").hexdigest()
 
 
-def stage_inputs(frozen,directory,*,node,env,mode=None,allow_legacy_site=False,source_commit=None,release_id=None):
+def stage_inputs(frozen,directory,*,node,env,mode=None,allow_legacy_site=False,source_commit=None,release_id=None,commit=None):
     if mode is not None:
         if mode not in STRICT_MODES or allow_legacy_site:
             raise PublishError("严格候选的 mode 只允许 preview 或 production，禁止旧站点回填")
-        commit=git_head(source_commit)
+        if commit is not None:
+            if not isinstance(commit,str) or not FULL_SHA.fullmatch(commit):
+                raise PublishError("严格候选必须确认完整 40 位源码提交")
+            if source_commit is not None and source_commit != commit:
+                raise PublishError("指定的源码 Git SHA 与当前 HEAD 不一致")
+        else:
+            commit=git_head(source_commit)
         frozen_digest=validate_frozen(frozen)
         release_id = f"{mode}-{commit[:8]}-{uuid4().hex[:16]}" if release_id is None else release_id
         if not isinstance(release_id,str) or len(release_id)>96 or not RELEASE_ID.fullmatch(release_id):
@@ -175,7 +186,7 @@ def stage_inputs(frozen,directory,*,node,env,mode=None,allow_legacy_site=False,s
     return fingerprint,manifest
 
 
-def build_candidate(database,path,*,node="node",live=False,allow_legacy_site=False,mode=None,source_commit=None,release_id=None,include_media=False,imgbed_origin=None,media_dir=None):
+def build_candidate(database,path,*,node="node",live=False,allow_legacy_site=False,mode=None,source_commit=None,release_id=None,include_media=False,media_dir=None):
     out=target(path)
     lock=out.parent/("."+out.name+".lifecycle-lock")
     lock.mkdir()
@@ -199,13 +210,13 @@ def build_candidate(database,path,*,node="node",live=False,allow_legacy_site=Fal
                 if manifest is None:
                     raise PublishError("媒体回执只能来自同一份严格公开快照")
                 from receipt_media import collect_media_references
-                media=collect_media_references(root/"inputs",imgbed_origin=imgbed_origin,server_db=frozen,media_dir=media_dir)
+                media=collect_media_references(root/"inputs",server_db=frozen,media_dir=media_dir)
             astro_package=ROOT/"node_modules/astro"
             info=astro_package/"package.json"
             if not info.is_file():
                 raise PublishError("请先从唯一锁文件安装依赖")
             astro=astro_package/json.loads(info.read_text(encoding="utf-8"))["bin"]["astro"]
-            result=subprocess.run([node,str(astro),"build","--outDir",str(static)],cwd=ROOT,env=env,check=False)
+            result=subprocess.run([node,str(astro_package/astro),"build","--outDir",str(static)],cwd=ROOT,env=env,check=False)
             if result.returncode:
                 raise PublishError("组合 Astro 构建失败，没有改变上一版")
             if not all((static/name).is_file() for name in [

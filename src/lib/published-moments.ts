@@ -41,7 +41,6 @@ export function selectPublishedMoments(
   snapshot: unknown,
   authors: Moment[],
   authorOrder = authors.map((entry) => entry.id),
-  resolvePermanent: (value: unknown) => string | null = () => null,
 ): Moment[] {
   if (snapshot == null) return authors;
   if (
@@ -61,9 +60,7 @@ export function selectPublishedMoments(
   const managed = new Set<string>(snapshot.managed);
   const current = new Map<string, Moment>();
   const resolveAsset = (value: unknown) =>
-    typeof value === "string" && assetPattern.test(value)
-      ? value
-      : resolvePermanent(value);
+    typeof value === "string" && assetPattern.test(value) ? value : null;
   for (const note of snapshot.moments) {
     if (
       !note ||

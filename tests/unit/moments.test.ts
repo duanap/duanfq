@@ -58,12 +58,15 @@ test("配置快照后排除撤回日期正文，按日期插入新动态且保�
   assert.ok(result.every((item) => item.text !== first.text));
 });
 
-test("朋友圈永久素材需要结构化、明确允许的已验证原图，并且保留原素材键", () => {
-  const url =
-    "https://imgbed-fixture.example.invalid/i/2026/12/p_" +
-    "a".repeat(32) +
-    ".png";
-  const photo = { kind: "imgbed_main", url };
+test("朋友圈照片只接受静态素材标识或服务器图片标识，拒绝结构化外链", () => {
+  const external = {
+    kind: "imgbed_main",
+    url:
+      "https://imgbed.example.invalid/i/2026/12/p_" +
+      "a".repeat(32) +
+      ".png",
+  };
+  const photo = "server-image-" + "b".repeat(64);
   const real = {
     ...first,
     id: "fixture-photo",
@@ -72,18 +75,22 @@ test("朋友圈永久素材需要结构化、明确允许的已验证原图，�
     cover: photo,
   };
   const snapshot = { format: 1, managed: [real.id], moments: [real] };
-  assert.throws(() => selectPublishedMoments(snapshot, []), /公开快照结构/);
-  const onlyKnown = (value: unknown) => (value === photo ? url : null);
-  const showed = selectPublishedMoments(snapshot, [], [], onlyKnown)[0];
-  assert.deepEqual(showed.photos, [url, "scene0"]);
-  assert.equal(showed.cover, url);
+  const showed = selectPublishedMoments(snapshot, [])[0];
+  assert.deepEqual(showed.photos, [photo, "scene0"]);
+  assert.equal(showed.cover, photo);
   assert.throws(
     () =>
       selectPublishedMoments(
-        { ...snapshot, moments: [{ ...real, photos: [url] }] },
+        { ...snapshot, moments: [{ ...real, photos: [external] }] },
         [],
+      ),
+    /公开快照结构/,
+  );
+  assert.throws(
+    () =>
+      selectPublishedMoments(
+        { ...snapshot, moments: [{ ...real, cover: external }] },
         [],
-        onlyKnown,
       ),
     /公开快照结构/,
   );

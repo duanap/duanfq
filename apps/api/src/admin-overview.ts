@@ -13,7 +13,9 @@ interface QueryRow {
   schedules: number;
 }
 
-export function adminOverview(db: DatabaseSync): () => AdminOverview {
+export function adminOverview(
+  db: DatabaseSync,
+): () => Omit<AdminOverview, "release"> {
   // A single SQLite statement takes a consistent snapshot without acquiring a write lock.
   const query = db.prepare(`
     WITH live_docs AS (

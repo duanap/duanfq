@@ -266,10 +266,10 @@ function App() {
       await refresh();
       status(
         task === "publish"
-          ? "已更新 API 发布快照。静态候选需通过联合发布构建。"
+          ? "已更新 API 发布快照；静态站重建已排队，完成后自动切换。"
           : task === "withdraw"
-            ? "已撤下发布快照"
-            : "已删除草稿",
+            ? "已撤下发布快照；静态站重建已排队，完成后自动切换。"
+            : "已删除草稿；静态站重建已排队，完成后自动切换。",
       );
     });
   }
@@ -443,7 +443,7 @@ function App() {
       </nav>
       {message}
       {overview ? (
-        <Overview request={request} onUnauthorized={setCsrf} />
+        <Overview request={request} csrf={csrf} onUnauthorized={setCsrf} />
       ) : siteSettings ? (
         <SiteEditor
           csrf={csrf}

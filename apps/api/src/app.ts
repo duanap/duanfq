@@ -8,6 +8,9 @@ import cookie from "@fastify/cookie";
 import { interactionRoutes } from "./interaction-routes.ts";
 import rateLimit from "@fastify/rate-limit";
 import { DataError } from "./db.ts";
+import type { ReleaseManager } from "./release.ts";
+import type { AdminOverview } from "../../../src/lib/admin-overview-contract.ts";
+import { disabledReleaseStatus } from "../../../src/lib/admin-overview-contract.ts";
 import { kinds, publicContent, publicRules } from "./public-content.ts";
 import type { ContentInput, Kind, Store } from "./db.ts";
 import {
@@ -79,6 +82,7 @@ export interface AppOptions {
   now?: () => number;
   log?: boolean;
   localMedia?: Awaited<ReturnType<typeof makeLocalMedia>>;
+  release?: Pick<ReleaseManager, "trigger" | "status" | "retry">;
 }
 class RequestError extends Error {
   statusCode: number;
@@ -95,7 +99,10 @@ export async function makeApp({
   now = Date.now,
   log = false,
   localMedia,
+  release,
 }: AppOptions) {
+  const releaseStatus = () =>
+    release ? release.status() : disabledReleaseStatus();
   const parsedOrigin = new URL(origin);
   if (
     parsedOrigin.origin !== origin ||
@@ -281,7 +288,21 @@ export async function makeApp({
       );
       router.get("/overview", async (request) => {
         auth(request);
-        return ok(store.overview());
+        const overview: AdminOverview = {
+          ...store.overview(),
+          release: releaseStatus(),
+        };
+        return ok(overview);
+      });
+      router.get("/release", async (request) => {
+        auth(request);
+        return ok(releaseStatus());
+      });
+      router.post("/release/retry", async (request) => {
+        authorizeWrite(request);
+        if (!release || !release.status().enabled)
+          throw new RequestError(409, "本机静态重建未启用");
+        return ok(release.retry());
       });
       router.post("/logout", async (request, reply) => {
         store.removeSession(authorizeWrite(request).digest);
@@ -394,6 +415,7 @@ export async function makeApp({
               protectedWrite(request),
               now(),
             );
+            release?.trigger(action);
             return reply.code(204).send();
           },
         );
@@ -440,6 +462,7 @@ export async function makeApp({
     now,
     authorizeRead: auth,
     authorizeWrite: protectedWrite,
+    onPublished: () => release?.trigger("site-settings"),
     fail: (status, message) => {
       throw new RequestError(status, message);
     },

@@ -202,22 +202,22 @@ test("生产不允许不完整快照使旧作者稿成为回退，显式撤回�
   assert.doesNotThrow(() => forbidProductionAuthorFallback("preview", older));
 });
 
-test("原图演练只接受严格预览与一个固定合成源", (t) => {
-  const scoped = fixture(t, "preview");
-  const env = {
-    PORTAL_PREVIEW_IMGBED_ORIGIN: "https://imgbed-fixture.example.invalid",
-  };
-  assert.equal(readBuildSnapshots({ ...scoped.env, ...env }).mode, "preview");
-  assert.throws(
-    () => readBuildSnapshots({ ...env, PORTAL_BUILD_MODE: "development" }),
-    /固定合成图床/,
+test("严格预览清单仍不能与只读开关之外的互动参数混用", (t) => {
+  const preview = fixture(t, "preview");
+  assert.equal(
+    readBuildSnapshots({
+      ...preview.env,
+      PUBLIC_PORTAL_INTERACTIONS: "1",
+    }).mode,
+    "preview",
   );
   assert.throws(
     () =>
       readBuildSnapshots({
-        ...scoped.env,
-        PORTAL_PREVIEW_IMGBED_ORIGIN: "https://different.example.invalid",
+        ...preview.env,
+        PUBLIC_PORTAL_READ_ONLY_COMMENTS: "1",
+        PUBLIC_PORTAL_INTERACTIONS: "1",
       }),
-    /固定合成图床/,
+    /不能同时启用实际互动/,
   );
 });

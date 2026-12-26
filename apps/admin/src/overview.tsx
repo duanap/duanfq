@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type {
   AdminOverview,
+  AdminReleaseStatus,
   OverviewKind,
 } from "../../../src/lib/admin-overview-contract";
 
@@ -16,6 +17,22 @@ const date = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",
 });
 
+function releaseSummary(release: AdminReleaseStatus): string {
+  if (release.state === "disabled")
+    return "本机静态重建未启用；当前仅提供 API。";
+  if (release.state === "idle")
+    return release.queued
+      ? "静态站重建已排队。"
+      : "尚未执行本机静态重建。";
+  if (release.state === "running")
+    return release.queued
+      ? "正在重建静态站；完成后会按最新数据再重建一次。"
+      : "正在重建静态站…";
+  if (release.state === "ready")
+    return `最近重建成功：${release.releaseId ?? "未知版本"}。`;
+  return `最近重建失败：${release.error ?? "未知错误"}；线上保留上一版本。`;
+}
+
 type State =
   | { status: "loading" }
   | { status: "error" }
@@ -25,11 +42,14 @@ type State =
     };
 interface Props {
   request: <T>(url: string, options?: RequestInit) => Promise<T>;
+  csrf: string | null;
   onUnauthorized: (value: null) => void;
 }
-export default function Overview({ request, onUnauthorized }: Props) {
+export default function Overview({ request, csrf, onUnauthorized }: Props) {
   const [view, setView] = useState<State>({ status: "loading" });
   const [refresh, setRefresh] = useState(0);
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
     request<{ data: AdminOverview }>("/overview", { signal: controller.signal })
@@ -51,6 +71,44 @@ export default function Overview({ request, onUnauthorized }: Props) {
       });
     return () => controller.abort();
   }, [request, onUnauthorized, refresh]);
+
+  async function retryRelease() {
+    if (view.status !== "ready" || retrying || !csrf) return;
+    setRetrying(true);
+    setRetryError("");
+    try {
+      const { data } = await request<{ data: AdminReleaseStatus }>(
+        "/release/retry",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-csrf-token": csrf,
+          },
+          body: "{}",
+        },
+      );
+      setView({
+        status: "ready",
+        data: { ...view.data, release: data },
+      });
+    } catch (error) {
+      if (
+        typeof error === "object" &&
+        error &&
+        "status" in error &&
+        error.status === 401
+      ) {
+        onUnauthorized(null);
+      } else {
+        setRetryError(
+          error instanceof Error ? error.message : "无法请求重新构建",
+        );
+      }
+    } finally {
+      setRetrying(false);
+    }
+  }
 
   return (
     <section className="moderation" aria-labelledby="overview-heading">
@@ -75,6 +133,54 @@ export default function Overview({ request, onUnauthorized }: Props) {
         </p>
       ) : (
         <>
+          <h3>静态发布</h3>
+          <section aria-label="静态发布状态">
+            <p role="status">{releaseSummary(view.data.release)}</p>
+            {(view.data.release.releaseId ||
+              view.data.release.builtAt ||
+              view.data.release.finishedAt) && (
+              <ul aria-label="静态发布详情">
+                {view.data.release.releaseId && (
+                  <li>
+                    发布版本：{view.data.release.releaseId}
+                    {view.data.release.previousReleaseId
+                      ? `（上一版 ${view.data.release.previousReleaseId}）`
+                      : ""}
+                  </li>
+                )}
+                {view.data.release.sourceCommit && (
+                  <li>源码提交：{view.data.release.sourceCommit}</li>
+                )}
+                {view.data.release.builtAt && (
+                  <li>
+                    构建时间：{date.format(new Date(view.data.release.builtAt))}
+                  </li>
+                )}
+                {view.data.release.finishedAt && (
+                  <li>
+                    最近尝试：
+                    {date.format(new Date(view.data.release.finishedAt))}
+                  </li>
+                )}
+              </ul>
+            )}
+            {view.data.release.enabled && (
+              <button
+                type="button"
+                disabled={!csrf || retrying}
+                onClick={() => void retryRelease()}
+              >
+                {view.data.release.state === "running"
+                  ? "排队再次重建"
+                  : "重新构建静态站"}
+              </button>
+            )}
+            {retryError && (
+              <p role="alert" className="error">
+                {retryError}
+              </p>
+            )}
+          </section>
           <h3>内容状态</h3>
           <table className="overview-table" aria-label="内容状态">
             <thead>
@@ -132,7 +238,7 @@ export default function Overview({ request, onUnauthorized }: Props) {
           )}
           <p>
             <small>
-              以上时间为北京时间。图床连通性与备份状态未接入工作台，不显示推测状态。
+              以上时间为北京时间。静态发布状态来自本机重建记录；备份状态未接入工作台，不显示推测状态。
             </small>
           </p>
         </>

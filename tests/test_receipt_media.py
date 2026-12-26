@@ -13,11 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from receipt_media import PublishError, collect_media_references, ROOT
 
 
-ORIGIN = "https://imgbed.example.invalid"
-PUBLIC_URL = ORIGIN + "/i/2026/12/p_" + "a" * 32 + ".png"
-BYTES = "private-synthetic-marker"
-PRIVATE = ORIGIN + "/o/2026/12/p_" + "a" * 32 + ".png?" + BYTES
-REMOTE = {"kind": "imgbed_main", "url": PUBLIC_URL}
+PRIVATE = "private-synthetic-marker"
+REMOTE = {"kind": "imgbed_main", "url": "https://imgbed.example.invalid/i/2026/12/p_" + "a" * 32 + ".png"}
 
 
 class MediaReceiptTests(unittest.TestCase):
@@ -36,10 +33,10 @@ class MediaReceiptTests(unittest.TestCase):
             }},
             "blog": {"format": 1, "posts": [{"id": "first", "cover": "scene0", "markdown": PRIVATE}],
                      "managed": ["first", "withdrawn-but-must-not-read"]},
-            "moments": {"format": 1, "moments": [{"id": "public", "cover": "scene0", "photos": ["scene0", "board", REMOTE]}],
+            "moments": {"format": 1, "moments": [{"id": "public", "cover": "scene0", "photos": ["scene0", "board"]}],
                         "managed": ["public", "draft-marker"]},
             "works": {"format": 1, "projects": [{"slug": "work", "icon": "board", "homepageArt": "board",
-                                                 "gallery": ["scene0", REMOTE, REMOTE], "visible": True}],
+                                                 "gallery": ["scene0", "board", "board"], "visible": True}],
                       "changelogs": [{"id": "log", "project": "work", "description": PRIVATE}],
                       "managedProjects": ["work"], "managedChangelogs": ["log"]},
         }
@@ -49,8 +46,8 @@ class MediaReceiptTests(unittest.TestCase):
         for key, payload in source.items():
             (self.folder / (key + ".json")).write_text(json.dumps(payload), encoding="utf-8")
 
-    def collect(self, *, origin=ORIGIN, root=ROOT / "public"):
-        return collect_media_references(self.folder, public_root=root, imgbed_origin=origin)
+    def collect(self, *, root=ROOT / "public", **options):
+        return collect_media_references(self.folder, public_root=root, **options)
 
     def test_real_asset_map_sorted_unique_no_unpublished_fallback(self):
         self.write()
@@ -58,7 +55,7 @@ class MediaReceiptTests(unittest.TestCase):
         (self.folder / "draft.json").write_text('{"cover":"' + PRIVATE + '"}')
         actual = self.collect()
         self.assertEqual(actual["format"], 1)
-        self.assertEqual(actual["permanent"], [PUBLIC_URL])
+        self.assertEqual(set(actual), {"format", "local"})
         self.assertEqual(actual["local"], sorted(set(actual["local"])))
         for expected in ("/assets/art/scene0.webp", "/assets/art/light/favicon-32.png",
                          "/assets/art/light/leaf.svg", "/assets/art/dark/leaf.svg",
@@ -67,31 +64,26 @@ class MediaReceiptTests(unittest.TestCase):
             self.assertIn(expected, actual["local"])
         self.assertNotIn("/assets/art/light/pair.webp", actual["local"])
         self.assertNotIn("withdrawn", json.dumps(actual))
-        self.assertNotIn(BYTES, json.dumps(actual))
+        self.assertNotIn(PRIVATE, json.dumps(actual))
         self.assertEqual(self.collect(), actual)
 
-    def test_reject_legacy_original_query_credentials_or_unapproved_origin(self):
+    def test_reject_external_structured_or_unmapped_image_values(self):
         for bad in (
-            ORIGIN + "/api/img?url=" + BYTES,
-            PRIVATE,
-            PUBLIC_URL + "?" + BYTES,
-            PUBLIC_URL + "#opaque",
-            PUBLIC_URL.replace("/i/", "/t/"),
-            PUBLIC_URL.replace("/12/", "/13/"),
-            PUBLIC_URL.replace("imgbed.example.invalid", "mismatched.example.invalid"),
-            PUBLIC_URL.replace("imgbed.example.invalid", BYTES + "@imgbed.example.invalid"),
-            PUBLIC_URL + "\n",
+            REMOTE,
+            REMOTE["url"],
+            "https://imgbed.example.invalid/image.png",
+            "/assets/art/../draft",
+            "missing-never-existed",
+            {"kind": "imgbed_main", "url": "not-a-string"},
         ):
             with self.subTest(bad=bad):
                 sample = copy.deepcopy(self.snapshots)
-                sample["blog"]["posts"][0]["cover"] = {"kind": "imgbed_main", "url": bad}
+                sample["works"]["projects"][0]["icon"] = bad
                 self.write(sample)
                 with self.assertRaises(PublishError) as error:
                     self.collect()
-                self.assertNotIn(BYTES, str(error.exception))
-        self.write()
-        with self.assertRaisesRegex(PublishError, "永久主图"):
-            self.collect(origin=None)
+                self.assertNotIn(PRIVATE, str(error.exception))
+                self.assertNotIn("imgbed.example.invalid", str(error.exception))
 
     def test_server_content_receipt_needs_sqlite_index_and_private_safe_bytes(self):
         asset = "9" * 64
@@ -142,7 +134,7 @@ class MediaReceiptTests(unittest.TestCase):
                 self.write(sample)
                 with self.assertRaises(PublishError) as error:
                     self.collect()
-                self.assertNotIn(BYTES, str(error.exception))
+                self.assertNotIn(PRIVATE, str(error.exception))
         self.write()
         (self.folder / "works.json").unlink()
         with self.assertRaisesRegex(PublishError, "works快照"):

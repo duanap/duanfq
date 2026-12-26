@@ -1,4 +1,4 @@
-# 非正式 systemd 模板。仅供经授权的隔离 Linux 演练实例参考。
+# 非正式 systemd 模板。仅供经授权的隔离 Linux 实例参考。
 # 每项路径与权限须先以实际临时环境核对，严禁直接安装到生产。
 [Unit]
 Description=Portal API isolated rehearsal

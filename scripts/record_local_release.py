@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 from hashlib import sha256
-from urllib.parse import urlsplit
 import json
 from pathlib import Path
 import re
@@ -25,7 +24,6 @@ from lifecycle_publish import (
 sys.path.insert(0, str(ROOT / "deploy"))
 import portal_ops as ops
 from portal_release_archive import _static_allowed, save as save_archive
-from receipt_media import ORIGIN, IMAGE_PATH
 
 RECEIPT = "candidate-receipt.json"
 RECEIPT_MAX = 16 * 1024 * 1024
@@ -91,12 +89,11 @@ def public_files(site):
 
 def check_media(data, files):
     if (
-        not isinstance(data, dict) or set(data) not in ({"format", "local", "permanent"}, {"format", "local", "permanent", "server"})
+        not isinstance(data, dict) or set(data) not in ({"format", "local"}, {"format", "local", "server"})
         or type(data["format"]) is not int or data["format"] != 1
-        or any(not isinstance(data[name], list)
-               or not all(isinstance(path, str) for path in data[name])
-               or data[name] != sorted(set(data[name]))
-               for name in ("local", "permanent"))
+        or not isinstance(data["local"], list)
+        or not all(isinstance(path, str) for path in data["local"])
+        or data["local"] != sorted(set(data["local"]))
     ):
         raise PublishError("媒体回执结构或顺序无效")
     if "server" in data:
@@ -107,15 +104,6 @@ def check_media(data, files):
             raise PublishError("服务器媒体回执不合法")
     if any(not path.startswith("/") or path[1:] not in files for path in data["local"]):
         raise PublishError("公开快照引用的本地素材没有进入候选")
-    origins = set()
-    for address in data["permanent"]:
-        url = urlsplit(address)
-        origin = url.scheme + "://" + url.netloc
-        if not ORIGIN.fullmatch(origin) or not IMAGE_PATH.fullmatch(url.path) or address != origin + url.path:
-            raise PublishError("媒体回执出现无效永久主图")
-        origins.add(origin)
-    if len(origins) > 1:
-        raise PublishError("媒体回执混用未统一授权的图床")
     return data
 
 
@@ -167,7 +155,7 @@ def verify(directory):
     return report
 
 
-def record(database, directory, *, mode, release_id, previous=None, node="node", live=False, imgbed_origin=None, media_dir=None, builder=build_candidate):
+def record(database, directory, *, mode, release_id, previous=None, node="node", live=False, media_dir=None, builder=build_candidate):
     head = clean_head()
     dest = target(directory)
     allowed_id(release_id)
@@ -184,7 +172,7 @@ def record(database, directory, *, mode, release_id, previous=None, node="node",
         before = prior_identity(old)
     with ops.output_lock(dest), ops.staged(dest) as draft:
         outputs = draft / "site"
-        raw = builder(database, outputs, node=node, live=live, mode=mode, release_id=release_id, source_commit=head, include_media=True, imgbed_origin=imgbed_origin, **({"media_dir": media_dir} if media_dir is not None else {}))
+        raw = builder(database, outputs, node=node, live=live, mode=mode, release_id=release_id, source_commit=head, include_media=True, **({"media_dir": media_dir} if media_dir is not None else {}))
         if not isinstance(raw, dict) or raw.get("status") != "isolated-candidate":
             raise PublishError("构建没有返回合法的本机候选")
         current = public_manifest(raw.get("manifest"))
@@ -228,7 +216,6 @@ def main(argv=None):
     emit.add_argument("--release-id", required=True)
     emit.add_argument("--previous")
     emit.add_argument("--node", default="node")
-    emit.add_argument("--imgbed-origin", help="only an explicitly approved HTTPS origin")
     emit.add_argument("--media-dir", help="private server media directory; required if any published server image is referenced")
     emit.add_argument("--live-interactions", action="store_true")
     check = action.add_parser("verify")
@@ -244,7 +231,7 @@ def main(argv=None):
         report = (verify(args.candidate) if args.action == "verify" else
                   record(args.database, args.out, mode=args.mode, release_id=args.release_id,
                          previous=args.previous, node=args.node, live=args.live_interactions,
-                         imgbed_origin=args.imgbed_origin, media_dir=args.media_dir))
+                         media_dir=args.media_dir))
         print(json.dumps({k: v for k, v in report.items() if k != "files"}, ensure_ascii=False))
         return 0
     except (OSError, ValueError, subprocess.SubprocessError, ops.OpsError, PublishError) as error:

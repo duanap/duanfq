@@ -1,4 +1,4 @@
-"""独立本机静态工件保留与复验；不控制 DNS、站点、EdgeOne 或数据库。
+"""独立本机静态工件保留与复验；不控制 DNS、站点或数据库。
 
 restore-local 仅供归档审计、保留历史和本机取证，恢复目录不能当作发布候选。
 rollback-preflight / restore-candidate 需要明确提供私有撤稿清单 --withdrawals：
