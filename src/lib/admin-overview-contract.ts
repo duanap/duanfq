@@ -1,11 +1,7 @@
 export type OverviewKind = "post" | "moment" | "project" | "project-changelog";
 
 export type AdminReleaseState =
-  | "disabled"
-  | "idle"
-  | "running"
-  | "ready"
-  | "failed";
+  "disabled" | "idle" | "running" | "ready" | "failed";
 
 export interface AdminReleaseStatus {
   enabled: boolean;

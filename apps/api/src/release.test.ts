@@ -405,7 +405,7 @@ test("管理端发布、撤回、删除、站点设置发布、手动重试与�
         now: () => now,
         release: makeReleaseManager(releaseConfigFromEnv(
           {},
-          { database, mediaDir },
+          { database, mediaDir: join(home, "media") },
         )),
       }),
     ]) {

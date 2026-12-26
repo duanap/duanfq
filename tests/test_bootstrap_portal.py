@@ -55,6 +55,7 @@ class BootstrapTests(unittest.TestCase):
         calls = {}
 
         def fake_run(args, **options):
+            self.assertTrue(Path(args[2]).is_file())
             calls["helper"] = (args, options)
             return helper
 
@@ -95,7 +96,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(result["release"]["status"], "staged")
         helper_args, helper_options = calls["helper"]
         self.assertEqual(helper_args[:2], ["fake-node", str(bootstrap_module.ROOT / "scripts" / "publish_site_settings.mjs")])
-        self.assertTrue(Path(helper_args[2]).is_file())
+        self.assertFalse(Path(helper_args[2]).exists())
         self.assertEqual(helper_args[3], "owner")
         self.assertEqual(helper_options["cwd"], bootstrap_module.ROOT)
         self.assertEqual(helper_options["encoding"], "utf-8")
