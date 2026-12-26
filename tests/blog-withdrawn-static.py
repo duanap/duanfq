@@ -30,7 +30,8 @@ def run():
       const db=openStore(process.env.PORTAL_BLOG_PRIVACY_FIXTURE);
       db.close();
     """
-    with TemporaryDirectory(prefix="blog-withdrawn-static-") as directory:
+    (ROOT / "test-results").mkdir(exist_ok=True)
+    with TemporaryDirectory(prefix="blog-withdrawn-static-", dir=ROOT / "test-results") as directory:
         root=Path(directory).resolve()
         empty=root/"empty.sqlite"
         subprocess.run(

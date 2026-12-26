@@ -95,7 +95,8 @@ def verify_settings(browser):
         assert live["settings"]["anniversary"]["since"]==""
         assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
         import json
-        with TemporaryDirectory(prefix="portal-site-preview-") as temp:
+        (ROOT / "test-results").mkdir(exist_ok=True)
+        with TemporaryDirectory(prefix="portal-site-preview-", dir=ROOT / "test-results") as temp:
             local=Path(temp);snapshot=local/"site.json";output=local/"rendered"
             snapshot.write_text(json.dumps({"format":1,"revision":live["revision"],"settings":live["settings"]},ensure_ascii=False),encoding="utf-8")
             env={**os.environ,"ASTRO_TELEMETRY_DISABLED":"1","PORTAL_SITE_SNAPSHOT":str(snapshot)}

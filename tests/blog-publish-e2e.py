@@ -131,7 +131,8 @@ def run():
     cli = ROOT / "node_modules/astro/bin/astro.mjs"
     build_env = {**os.environ, "ASTRO_TELEMETRY_DISABLED": "1"}
     build_env.pop("PORTAL_BLOG_SNAPSHOT", None)
-    with TemporaryDirectory(prefix="duanfq-blog-e2e-") as home:
+    (ROOT / "test-results").mkdir(exist_ok=True)
+    with TemporaryDirectory(prefix="duanfq-blog-e2e-", dir=ROOT / "test-results") as home:
         base = Path(home).resolve()
         raw_db = base / "source.sqlite"
         store = os.environ.get("PORTAL_BLOG_STORE_MODULE", str(ROOT / "apps/api/src/db.ts"))

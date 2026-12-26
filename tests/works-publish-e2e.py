@@ -210,7 +210,8 @@ def browser_check(directory, *, changed=False, withdrawn=False):
 def main():
     baseline = ROOT / "test-results/works-native-before"
     assert baseline.is_dir(), "需要先保留真实原样 Astro 构建 test-results/works-native-before"
-    with TemporaryDirectory(prefix="portal-works-review-") as scratch:
+    (ROOT / "test-results").mkdir(exist_ok=True)
+    with TemporaryDirectory(prefix="portal-works-review-", dir=ROOT / "test-results") as scratch:
         area = Path(scratch)
         inherited = {key: val for key,val in os.environ.items() if not key.startswith("PORTAL_") or key=="PORTAL_TEST_NODE"}
         standalone = area / "native"

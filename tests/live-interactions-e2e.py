@@ -210,7 +210,8 @@ def main():
         assert (output/"index.html").is_file(), "请先构建开启 PUBLIC_PORTAL_INTERACTIONS=1 的静态候选"
     ports=(open_port(),open_port())
     assert ports[0]!=ports[1],"隔离端口冲突"
-    with tempfile.TemporaryDirectory(prefix="portal-live-test-") as folder:
+    (ROOT / "test-results").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="portal-live-test-", dir=ROOT / "test-results") as folder:
         home=Path(folder)
         env={**os.environ,"PORTAL_DATABASE":str(home/"tmp.sqlite"),"PORTAL_PORT":str(ports[0]),"PORTAL_ORIGIN":f"http://127.0.0.1:{ports[1]}"}
         run([NODE,"--input-type=module","-e",SEED],cwd=ROOT,env=env,check=True,stderr=DEVNULL)

@@ -32,7 +32,7 @@ def verify(browser):
         uploader.get_by_label("选择一张图片上传").set_input_files({
             "name":"朋友圈合成测试.png","mimeType":"image/png","buffer":image.getvalue(),
         })
-        expect(uploader).to_contain_text("已存入私有媒体库，未加入或发布草稿。")
+        expect(uploader).to_contain_text("已附到当前草稿，请保存。")
         picture=uploader.get_by_role("img",name="媒体库图片预览")
         expect(picture).to_be_visible()
         assert picture.evaluate("(img) => img.complete && img.naturalWidth === 3")
@@ -61,6 +61,7 @@ def verify(browser):
         expect(page.get_by_role("status")).to_contain_text("已更新 API 发布快照")
         public=context.request.get(url)
         assert public.status==200,public.text()
+        assert "server-image-" + storage.split("/")[-2] in public.json()["data"]["markdown"]
         assert "scene0" in public.json()["data"]["markdown"]
         assert "结构化字段实际入库" in public.json()["data"]["markdown"]
         raw=editor.get_by_role("button",name="原 Markdown",exact=True)

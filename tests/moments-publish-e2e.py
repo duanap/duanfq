@@ -154,7 +154,8 @@ def main():
     prior=os.environ.get("PORTAL_MOMENTS_BASELINE_DIST")
     if not prior:
         raise RuntimeError("请配置原组合候选已构建的基准目录 PORTAL_MOMENTS_BASELINE_DIST")
-    with TemporaryDirectory(prefix="portal-moments-e2e-") as root:
+    (ROOT / "test-results").mkdir(exist_ok=True)
+    with TemporaryDirectory(prefix="portal-moments-e2e-", dir=ROOT / "test-results") as root:
         home=Path(root).resolve()
         temporary=home/"author-source.sqlite"
         migrated=home/"authored.sqlite"
