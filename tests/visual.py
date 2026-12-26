@@ -54,10 +54,29 @@ def capture(browser, files, path, theme, viewport, old):
     try:
         serve_files(page, files, errors)
         page.clock.set_fixed_time("2026-12-20T04:00:00Z")
-        page.goto("http://portal.test/" + ("#/" + path if old else path + "/" if path else ""))
+        # 首页两行以不同尺寸复用相同 WebP。布局稳定后按相同顺序放行原始响应，
+        # 避免并行解码时选取不同的缩放缓存。两端共用 serve_files，图片字节不变。
+        pending = []
+        defer_icon = pending.append
+        icons = "**/{board,cards}.webp"
+        if not path:
+            page.route(icons, defer_icon)
+        page.goto("http://portal.test/" + ("#/" + path if old else path + "/" if path else ""),
+                  wait_until="domcontentloaded" if not path else "load")
         page.locator(CASES[path]).first.wait_for(state="visible", timeout=8000)
         page.wait_for_function("t => document.documentElement.classList.contains('dark') === (t === 'dark')",
                                arg=theme, timeout=3000)
+        if not path:
+            page.wait_for_function("""() => ['projects','updates'].every(id =>
+                document.querySelectorAll('#'+id+' img[src$=".webp"]').length >= 2)""", timeout=8000)
+            page.wait_for_timeout(450)
+            if sorted(urlsplit(r.request.url).path.rsplit("/", 1)[-1] for r in pending) != ["board.webp", "cards.webp"]:
+                raise RuntimeError("未能捕获完整的首页图标请求")
+            for route in sorted(pending, key=lambda r: r.request.url):
+                route.fallback()
+                page.wait_for_timeout(100)
+            page.unroute(icons, defer_icon)
+            page.wait_for_load_state("load")
         page.evaluate("""async () => {
             await document.fonts.ready;
             for (const image of document.images) {
@@ -84,6 +103,17 @@ def capture(browser, files, path, theme, viewport, old):
                 return iterations !== Infinity;
             }).map(animation => animation.finished.catch(() => {})));
         }""")
+        if path in ("", "activity/blog"):
+            # 清除初次绘制的滤镜图层缓存，最终截图只在原有屏幕媒体下进行。
+            page.emulate_media(media="print")
+            page.wait_for_timeout(180)
+            page.emulate_media(media="screen")
+            page.wait_for_timeout(350)
+        page.wait_for_function("""([width, height]) => matchMedia('screen').matches &&
+            devicePixelRatio === 1 && innerWidth === width && innerHeight === height &&
+            [...document.images].every(img => !img.offsetWidth || !img.hasAttribute('src') ||
+                (img.complete && img.naturalWidth > 0))""",
+            arg=[viewport["width"], viewport["height"]], timeout=8000)
         metrics = page.evaluate("""selector => {
             const el = document.querySelector(selector);
             const r = el.getBoundingClientRect();
@@ -180,7 +210,7 @@ def compare(browser, baseline, current, stage_one=False):
 if __name__ == "__main__":
     stage_one = bool(os.getenv("VERIFY_STAGE_ONE"))
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=os.getenv("CHROME_BIN"), args=["--mute-audio"])
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROME_BIN"), args=["--mute-audio", "--num-raster-threads=1", "--disable-partial-raster"])
         try:
             candidate = archive("0df6a204d5f08448683d411be6135412e6fddb9c") if stage_one else file_set(ROOT / "dist")
             compare(browser, archive(BASE), candidate, stage_one)
