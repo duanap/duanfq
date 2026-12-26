@@ -57,7 +57,9 @@ def capture(browser, files, path, theme, viewport, old):
         # 首页两行以不同尺寸复用相同 WebP。布局稳定后按相同顺序放行原始响应，
         # 避免并行解码时选取不同的缩放缓存。两端共用 serve_files，图片字节不变。
         pending = []
-        defer_icon = pending.append
+        def defer_icon(route):
+            pending.append(route)
+
         icons = "**/{board,cards}.webp"
         if not path:
             page.route(icons, defer_icon)
