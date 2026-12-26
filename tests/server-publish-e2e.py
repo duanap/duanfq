@@ -78,11 +78,12 @@ def main():
                 assert "本机出版流水线回归" in page.read().decode()
             assert (live / "current" / "admin" / "index.html").is_file()
             original = os.readlink(live / "current")
-            os.environ["PORTAL_API_HEALTH"] = front + "/invalid"
+            # FixtureHandler returns HTTP 503 for this version marker.
             try:
-                live_release.build_release(db, media, live)
+                live_release.build_release(db, media, live, release_id="broken")
             except live_release.ops.OpsError as error:
                 assert "已恢复原指针" in str(error), error
+                assert "回环健康探针" in str(error.__cause__), error.__cause__
             else:
                 raise AssertionError("错误探针未阻止切换")
             assert os.readlink(live / "current") == original
