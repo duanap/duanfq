@@ -60,6 +60,15 @@ def main():
         from unittest.mock import patch
         live = lab / "live"
         live_release.init_root(live)
+        from bootstrap_portal import bootstrap
+        initial = lab / "initial.sqlite"
+        unpublished = source.replace("store.siteSettings.publish(draft.revision,admin,now);", "")
+        subprocess.run(["node", "--input-type=module", "-e", unpublished, str(initial)],
+                       cwd=ROOT, check=True)
+        first = bootstrap(initial, "test-owner", media, live, activate=False)
+        assert first["publishedRevision"] and first["release"]["status"] == "staged"
+        assert not os.path.lexists(live / "current")
+        db = initial
         with local_http(live / "current") as front, patch.dict(os.environ, {
             "PORTAL_FRONT_HEALTH": front, "PORTAL_API_HEALTH": front + "/health",
         }):
