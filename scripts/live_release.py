@@ -254,10 +254,13 @@ def verify_live(version):
 
 
 def build_release(database, media_dir, release_root_dir, **options):
-    from blog_release_worker import acquire
+    from blog_release_worker import JobError, acquire
     root = release_root(release_root_dir)
-    with acquire(root):
-        return _build_release(database, media_dir, root, **options)
+    try:
+        with acquire(root):
+            return _build_release(database, media_dir, root, **options)
+    except JobError as error:
+        raise PublishError(str(error)) from error
 
 
 def _build_release(
@@ -346,12 +349,17 @@ def _build_release(
         if result.returncode:
             raise PublishError("管理端静态构建失败，保留上一版")
         validate_rendered(rendered)
-        stage_release(root, rendered, version)
         if activate:
             from publish_server_once import watermark
             if watermark(database) != watermark(frozen):
                 raise PublishError("构建期间已发布内容发生变化，请重新发布")
-            pointers = activate_release(root, version, verify=verify_live)
+        stage_release(root, rendered, version)
+        if activate:
+            def verify_current(target):
+                verify_live(target)
+                if watermark(database) != watermark(frozen):
+                    raise PublishError("切换期间发布内容已更新")
+            pointers = activate_release(root, version, verify=verify_current)
             prune_releases(root, keep, protect=(pointers["current"], pointers["previous"]))
         else:
             pointers = {"current": None, "previous": None}

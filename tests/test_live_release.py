@@ -291,6 +291,29 @@ class BuildTests(unittest.TestCase):
         options.setdefault("source", self.source)
         return live.build_release(self.database, self.media, self.root, **options)
 
+    def test_concurrent_builder_cannot_enter(self):
+        from blog_release_worker import acquire
+        with acquire(self.root), patch.object(live, "_build_release") as build:
+            with self.assertRaisesRegex(live.PublishError, "已有发布任务"):
+                self.build()
+            build.assert_not_called()
+
+    def test_content_change_while_building_never_stages_stale_html(self):
+        def render(args, **kwargs):
+            output = Path(args[args.index("--outDir") + 1])
+            (make_frontend if kwargs["cwd"] == self.source else make_admin)(output)
+            return SimpleNamespace(returncode=0)
+
+        with (patch.object(live, "validate_frozen"),
+              patch.object(live, "stage_inputs", self.inputs_stub),
+              patch.object(live, "collect_media_references", return_value={"local": []}),
+              patch.object(live, "subprocess", SimpleNamespace(run=render)),
+              patch("publish_server_once.watermark", side_effect=[[2, 1], [1, 1]])):
+            with self.assertRaisesRegex(live.PublishError, "构建期间"):
+                self.build()
+        self.assertFalse(os.path.lexists(self.root / "current"))
+        self.assertFalse(list((self.root / "releases").iterdir()))
+
     def test_synthetic_build_stages_release_and_cleans_temp(self):
         async_calls = []
 
