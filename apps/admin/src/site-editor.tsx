@@ -544,7 +544,7 @@ export default function SiteEditor({
                   revision: current.revision,
                 });
                 await reload();
-              }, "已发布站点设置快照；静态站重建已排队。")
+              }, "已发布站点设置快照；请在概览查看静态站发布状态。")
             }
           >
             发布站点设置

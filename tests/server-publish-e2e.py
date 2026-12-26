@@ -63,8 +63,17 @@ def main():
         with local_http(live / "current") as front, patch.dict(os.environ, {
             "PORTAL_FRONT_HEALTH": front, "PORTAL_API_HEALTH": front + "/health",
         }):
-            published = live_release.build_release(db, media, live)
-            assert published["status"] == "published"
+            runner = """
+            import {runLiveRelease} from './apps/api/src/release.ts';
+            const [database, mediaDir, releaseRoot, python] = process.argv.slice(1);
+            const result = await runLiveRelease({
+              database, mediaDir, releaseRoot, python, sourceRoot: process.cwd(),
+              mode: 'production', keep: 5, node: process.execPath, env: process.env, reason: 'publish',
+            }, new AbortController().signal);
+            if (result.status !== 'published' || result.previous !== null) throw Error('unexpected result');
+            """
+            subprocess.run(["node", "--input-type=module", "-e", runner,
+                            str(db), str(media), str(live), sys.executable], cwd=ROOT, check=True, timeout=180)
             with urlopen(front + "/blog/tested-server-worker/", timeout=4) as page:
                 assert "本机出版流水线回归" in page.read().decode()
             assert (live / "current" / "admin" / "index.html").is_file()

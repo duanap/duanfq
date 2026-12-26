@@ -10,6 +10,12 @@ import { bindOptics } from './optics';
 all('[data-icon]').forEach(b=>b.innerHTML=icon(b.dataset.icon))
 let dark=get('mode')?get('mode')==='dark':managedSite.theme==='system'?matchMedia('(prefers-color-scheme: dark)').matches:managedSite.theme==='dark',slide=Number(managedSite.home.alternateFirst)
 const mobile=matchMedia('(max-width:1023px),(max-height:500px)')
+// Keep the static fallback covers usable without JS. Managed artwork takes precedence.
+if(!hasManagedSite){
+ for(const [index,key] of ['polytour','hearts'].entries()){
+  all(`[data-go="p${index}"] img,[data-go="r${index}"] img`).forEach(img=>{img.dataset.art=key})
+ }
+}
 function art(n){return artPath(n,dark)}
 function refresh(){
  document.documentElement.classList.toggle('dark',dark)

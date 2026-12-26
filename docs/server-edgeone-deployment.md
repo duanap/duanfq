@@ -1,6 +1,6 @@
 # 自有服务器部署：EdgeOne 仅加速
 
-第一条交付线使用 Astro 静态前台、React 管理端、回环 Fastify、SQLite 和本地媒体存储。Makers/PostgreSQL 的源码仍保留，后续另行验收；这里不调用 Makers、不开通收费资源，不在 CNB/GitHub 自动部署。
+第一条交付线使用 Astro 静态前台、React 管理端、回环 Fastify、SQLite 和本地媒体存储。当前发布流程仅使用自托管组件；这里不调用 Makers、不开通收费资源，不在 CNB/GitHub 自动部署。
 
 ## 生成独立服务器候选
 
@@ -35,8 +35,10 @@
 - portal_ops.py 的 backup 支持 --media，将 SQLite 一致快照与独立媒体目录一起备份。恢复在隔离目录验证，不能覆盖运行中的旧站。EdgeOne 若启用，仅作加速；对管理端和全部 API（包括内容图片）不缓存。
 
 
-### 自动发布的安装边界
+### 自托管运行方式
 
-- 独立的已锁定源码工作区、私有发布归档和新门户发布根均由操作者预先配置；发布根和归档分别走现有 init-release-root 与归档 init。发布服务例子不能指向已有其他应用的目录。两条健康检查必须是同机 HTTP 回环非特权端口，前台根地址必须直接读取本门户的 current，API 用 /health。需在宝塔/Nginx 为新门户配置隔离探针，不能替换其他站点配置。
-- 发布服务不是 API 的子进程，不读管理员口令或任何云凭据。失败会保留仍健康的已激活静态站；元数据与失败日志需由有权操作者处理。遇到撤回，旧包的回滚仍以完整的私有撤稿清单为门禁，不执行自动历史回滚。对于撤回模拟，本地内容图片先撤权，新静态构建再移除 HTML；发布出错时应立即按隐私事件处理尚存的旧 HTML。
-- EdgeOne 将来如接入，不得强制缓存 CMS、API 或可撤回图片；源站 no-store 不能移除 CDN 已缓存的响应。切流前用加速隔离路由逐项验证普通 GET、If-None-Match 与 Range：发布后响应正确，撤回后同 URL 都不能返旧字节。尚未做公网 CDN 验收，不在本改动中更改生产规则。
+- 在宝塔登记 Node 项目，由 PM2 按 deploy/ecosystem.config.cjs 管理一个 API 实例。宝塔反向代理管理域名，Nginx 根目录仅指向 www/current。不要并行启动 systemd 服务或定时发布器。
+- 自动重建需要完整且锁定依赖的源码树，包括 scripts、deploy 和前后台依赖。仅复制独立 API 产物不能重建。环境文件放在站点外，权限 0600。使用 deploy/portal-server.env.example 指定路径和探针。移除 PORTAL_RELEASE_ROOT 可关闭自动发布。
+- 新建专属发布目录使用 python scripts/live_release.py init --root <绝对路径>。初始迁移仅在独立副本验证并备份后执行，避免并发写入。首次可用 bootstrap_portal.py --staged-only 验证构建，暂存不切换。此脚本仍会写入指定数据库。
+- 发布、撤回、删除、站点设置和定时任务由 API 触发，概览可查看状态和重试。构建锁覆盖冻结、构建、切换和清理。发现遗留锁先确认进程状态。切换后校验回环根地址下的 release-version.json 和 API /health，失败恢复原指针。撤回后若重建失败，仍需检查旧 HTML 和缓存。
+- scripts/publish_server_once.py 仅用于独立归档演练，使用 portal_ops 初始化的隔离目录，不能与 live_release.py 共用发布根。tests/server-publish-e2e.py 在 Linux 临时目录验证归档、重复发布、实际 Node 调用 Python、健康探针与回退。生产流程保留历史静态目录，另行备份数据库和媒体。
