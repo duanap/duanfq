@@ -36,7 +36,9 @@
             git worktree add --detach "$PUB_TEST" "$COMMIT"
             (
               cd "$PUB_TEST"
-              corepack pnpm install --offline --frozen-lockfile
+              for PROJECT in . apps/api apps/admin; do
+                cp -a "$SOURCE/$PROJECT/node_modules" "$PROJECT/"
+              done
               test "$(git rev-parse HEAD)" = "$COMMIT"
               test -z "$(git status --porcelain --untracked-files=all)"
               python -B tests/server-publish-e2e.py
