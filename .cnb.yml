@@ -34,12 +34,9 @@
             SOURCE="$(pwd -P)"
             PUB_TEST="$(mktemp -d)/publication-source"
             git worktree add --detach "$PUB_TEST" "$COMMIT"
-            for PROJECT in . apps/api apps/admin; do
-              test -d "$SOURCE/$PROJECT/node_modules"
-              ln -s "$SOURCE/$PROJECT/node_modules" "$PUB_TEST/$PROJECT/node_modules"
-            done
             (
               cd "$PUB_TEST"
+              corepack pnpm install --offline --frozen-lockfile
               test "$(git rev-parse HEAD)" = "$COMMIT"
               test -z "$(git status --porcelain --untracked-files=all)"
               python -B tests/server-publish-e2e.py
