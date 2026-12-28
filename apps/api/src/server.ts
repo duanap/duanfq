@@ -39,6 +39,7 @@ try {
     store,
     origin,
     log: true,
+    localProxy: process.env.PORTAL_LOCAL_PROXY === "1",
     localMedia: await makeLocalMedia(mediaPath),
     release,
   });

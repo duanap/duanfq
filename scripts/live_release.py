@@ -7,7 +7,7 @@ from __future__ import annotations
 import argparse
 from contextlib import closing
 from datetime import datetime, timezone
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -17,7 +17,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
-from tempfile import mkdtemp
+from tempfile import mkdtemp, TemporaryDirectory
 from uuid import uuid4
 
 from blog_publish import PublishError, ROOT, read_db
@@ -140,12 +140,14 @@ def new_release_id(mode: str, commit: str) -> str:
     return ops.ident(value)
 
 
-def stage_release(root: Path, rendered: Path, version: str) -> Path:
+def stage_release(root: Path, rendered: Path, version: str, *, imported=False) -> Path:
     version = ops.ident(version)
     source = ops.existing(rendered, directory=True)
     target = ops.exclusive(root / "releases" / version)
     with ops.output_lock(target), ops.staged(target) as partial:
         for key, source_file in ops.files_in(source):
+            if imported and key == ops.VERSION_FILE:
+                continue
             if key.startswith("admin/"):
                 admin_path(key)
             else:
@@ -239,6 +241,7 @@ def prune_releases(root: Path, keep: int, protect=()) -> list[str]:
         try:
             shutil.rmtree(entry)
             removed.append(entry.name)
+            receipt_path(root, entry.name).unlink(missing_ok=True)
         except OSError:
             continue
     return removed
@@ -312,6 +315,9 @@ def _build_release(
             }
         }
         env["ASTRO_TELEMETRY_DISABLED"] = "1"
+        # Bound native worker pools independently of the host CPU count.
+        env.update(RAYON_NUM_THREADS="1", GOMAXPROCS="1", UV_THREADPOOL_SIZE="2",
+                   VIPS_CONCURRENCY="1", MALLOC_ARENA_MAX="2")
         env["PUBLIC_PORTAL_INTERACTIONS"] = "1"
         inputs = temp / "inputs"
         _fingerprint, manifest = stage_inputs(
@@ -353,7 +359,12 @@ def _build_release(
             from publish_server_once import watermark
             if watermark(database) != watermark(frozen):
                 raise PublishError("构建期间已发布内容发生变化，请重新发布")
-        stage_release(root, rendered, version)
+        staged = stage_release(root, rendered, version)
+        receipt_hash = save_receipt(root, version, {
+            "format": 1, "mode": mode, "version": version, "commit": commit,
+            "revision": manifest["contentRevision"], "media": media_receipt,
+            "files": inventory(staged),
+        })
         if activate:
             def verify_current(target):
                 verify_live(target)
@@ -366,6 +377,7 @@ def _build_release(
         return {
             "status": "published" if activate else "staged",
             "releaseId": version,
+            "receiptSha256": receipt_hash,
             "previous": pointers["previous"],
             "mode": mode,
             "sourceCommit": commit,
@@ -395,6 +407,90 @@ def _build_release(
             print(f"警告：无法清理临时构建目录 {temp.name}", file=sys.stderr)
 
 
+def receipt_path(root, version):
+    return root / (".receipt-" + ops.ident(version) + ".json")
+
+
+def inventory(directory):
+    return {key: list(ops.digest(path)) for key, path in ops.files_in(directory)}
+
+
+def save_receipt(root, version, receipt):
+    path = receipt_path(root, version)
+    ops.write_json(path, receipt)
+    return ops.digest(path)[1]
+
+
+def check_content(database, media, root, receipt, node):
+    from publish_server_once import watermark
+    with TemporaryDirectory(dir=root, prefix=".verify-") as work:
+        frozen = Path(work) / "snapshot.sqlite"
+        inputs = Path(work) / "inputs"
+        freeze(database, frozen)
+        _, current = stage_inputs(frozen, inputs, node=node, env=os.environ.copy(),
+                                  mode="production", commit=receipt["commit"],
+                                  release_id=receipt["version"])
+        if current["contentRevision"] != receipt["revision"]:
+            raise PublishError("公开内容已改变，禁止恢复旧快照")
+        if collect_media_references(inputs, server_db=frozen, media_dir=media) != receipt["media"]:
+            raise PublishError("媒体引用或文件已改变")
+        return watermark(frozen)
+
+
+def switch_verified(args):
+    """Operate only on a self-hosted root. Never restore a database or run a build."""
+    from blog_release_worker import acquire, JobError
+    from publish_server_once import watermark
+    root = release_root(args.release_root)
+    database = ops.existing(args.database, directory=False)
+    media = ops.existing(args.media_dir, directory=True)
+    importing = args.action == "promote"
+    source = release_root(args.from_root) if importing else root
+    if importing:
+        ops.disjoint(source, root)
+    version = ops.ident(args.version)
+    try:
+        with acquire(root):
+            active = ops.get_pointer(root, "current")
+            if active != args.expected_current or active == version:
+                raise PublishError("当前版本与预期不一致或目标已生效")
+            if not importing and (not active or ops.get_pointer(root, "previous") != version):
+                raise PublishError("只允许回滚到已确认的上一版本")
+            path = ops.existing(receipt_path(source, version), directory=False)
+            with path.open("rb") as stream:
+                raw = stream.read(8 * 1024 * 1024 + 1)
+            if len(raw) > 8 * 1024 * 1024 or sha256(raw).hexdigest() != args.receipt_sha256:
+                raise PublishError("版本收据摘要不匹配")
+            receipt = json.loads(raw)
+            if (receipt.get("format") != 1 or receipt.get("version") != version
+                    or receipt.get("mode") != "production"):
+                raise PublishError("目标不是对应的生产版本")
+            ops.check_release(source, version)
+            directory = ops.existing(source / "releases" / version, directory=True)
+            if inventory(directory) != receipt["files"]:
+                raise PublishError("产物文件清单不匹配")
+            observed = check_content(database, media, root, receipt, args.node)
+            if importing:
+                staged = stage_release(root, directory, version, imported=True)
+                if inventory(staged) != receipt["files"]:
+                    raise PublishError("复制后文件不一致")
+                ops.copy_file(path, receipt_path(root, version), 0o600)
+                if ops.digest(receipt_path(root, version))[1] != args.receipt_sha256:
+                    raise PublishError("复制后收据不一致")
+            if watermark(database) != observed:
+                raise PublishError("切换前内容已改变")
+            def probe(target):
+                verify_live(target)
+                if watermark(database) != observed:
+                    raise PublishError("切换期间内容已改变")
+            result = activate_release(root, version, verify=probe)
+            if importing:
+                prune_releases(root, args.keep, result.values())
+            return {"status": args.action, "sourceCommit": receipt["commit"], **result}
+    except JobError as error:
+        raise PublishError(str(error)) from error
+
+
 def failure_message(error: BaseException) -> str:
     if isinstance(error, (PublishError, ops.OpsError, ValueError)):
         return str(error)
@@ -418,6 +514,17 @@ def main(argv=None):
     publish.add_argument("--release-id")
     publish.add_argument("--keep", type=int, default=DEFAULT_KEEP)
     publish.add_argument("--staged-only", action="store_true", help="仅构建并暂存，不切换指针（排障用）")
+    for command in ("promote", "rollback"):
+        switch = sub.add_parser(command)
+        for option in ("database", "media-dir", "release-root", "version", "receipt-sha256"):
+            switch.add_argument("--" + option, required=True)
+        switch.add_argument("--node", default="node")
+        guard = switch.add_mutually_exclusive_group(required=True)
+        guard.add_argument("--expected-current")
+        if command == "promote":
+            guard.add_argument("--initial", action="store_true")
+            switch.add_argument("--from-root", required=True)
+            switch.add_argument("--keep", type=int, default=5)
     args = parser.parse_args(argv)
     try:
         # 服务 unit 使用 UMask=0077 保护数据库/媒体；公开静态产物必须按显式 0644/0755 创建，
@@ -425,6 +532,10 @@ def main(argv=None):
         os.umask(0o022)
         if args.action == "init":
             result = init_root(args.root)
+        elif args.action in ("promote", "rollback"):
+            if getattr(args, "keep", 5) < 2:
+                raise PublishError("至少保留两个版本")
+            result = switch_verified(args)
         else:
             result = build_release(
                 args.database, args.media_dir, args.release_root,

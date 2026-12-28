@@ -81,6 +81,7 @@ export interface AppOptions {
   origin: string;
   now?: () => number;
   log?: boolean;
+  localProxy?: boolean;
   localMedia?: Awaited<ReturnType<typeof makeLocalMedia>>;
   release?: Pick<ReleaseManager, "trigger" | "status" | "retry">;
 }
@@ -98,6 +99,7 @@ export async function makeApp({
   origin,
   now = Date.now,
   log = false,
+  localProxy = false,
   localMedia,
   release,
 }: AppOptions) {
@@ -127,7 +129,10 @@ export async function makeApp({
     bodyLimit: 96 * 1024,
     logger: log,
     logController: new Fastify.LogController({ disableRequestLogging: true }),
-    trustProxy: false,
+    // Only the local Nginx hop may supply the single, overwritten client address.
+    trustProxy: localProxy
+      ? (address: string, hop: number) => hop === 0 && address === "127.0.0.1"
+      : false,
     ajv: { customOptions: { removeAdditional: false, allErrors: false } },
   });
   function auth(request: FastifyRequest) {

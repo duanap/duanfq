@@ -55,3 +55,28 @@
             python -m playwright install --with-deps chromium
             corepack pnpm test:e2e
             corepack pnpm test:visual
+            python tests/admin-e2e.py
+            python tests/works-admin-e2e.py
+            python tests/moments-fields-e2e.py
+            python tests/moments-admin-integrated-e2e.py
+            python tests/site-settings-e2e.py
+            python tests/performance.py
+            python tests/lifecycle-content-e2e.py
+            python tests/blog-worker-e2e.py
+            python tests/blog-withdrawn-static.py
+            python tests/strict-build-refusal-e2e.py
+            PUBLIC_PORTAL_INTERACTIONS=1 node node_modules/astro/bin/astro.mjs build --outDir test-results/live-dist
+            python tests/live-interactions-e2e.py
+            python tests/live-interactions-e2e.py --published-home
+            REF=f36401eb222cb701d8548ee62650443f2d2fe400
+            git cat-file -e "$REF^{commit}" || git fetch --no-tags --depth=1 origin "$REF"
+            PRIOR="$(mktemp -d)/prior"
+            git worktree add --detach "$PRIOR" "$REF"
+            for PROJECT in . apps/api apps/admin; do
+              cp -a "$PROJECT/node_modules" "$PRIOR/$PROJECT/"
+            done
+            (cd "$PRIOR" && corepack pnpm build)
+            cp -a "$PRIOR/dist" test-results/works-native-before
+            PORTAL_BLOG_BASELINE_DIST="$PRIOR/dist" python tests/blog-publish-e2e.py
+            PORTAL_MOMENTS_BASELINE_DIST="$PRIOR/dist" python tests/moments-publish-e2e.py
+            python tests/works-publish-e2e.py

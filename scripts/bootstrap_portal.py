@@ -43,6 +43,7 @@ def bootstrap(
     source_commit: str | None = None,
     keep: int = live_release.DEFAULT_KEEP,
     activate: bool = True,
+    initialize_only: bool = False,
 ) -> dict:
     db = live_release.ops.existing(database, directory=False)
     media = live_release.ops.existing(media_dir, directory=True)
@@ -50,6 +51,18 @@ def bootstrap(
     username = admin.strip().lower() if isinstance(admin, str) else ""
     if not username:
         raise PublishError("必须指定已有管理员用户名")
+    if initialize_only:
+        if any((root / "releases").iterdir()) or any(media.iterdir()):
+            raise PublishError("新站初始化需要空发布目录和空媒体目录")
+        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+            try:
+                admins = conn.execute("SELECT username FROM administrators").fetchall()
+                used = any(conn.execute("SELECT 1 FROM " + table + " LIMIT 1").fetchone()
+                           for table in ("documents", "published", "publication_events", "image_media"))
+            except sqlite3.Error as error:
+                raise PublishError("必须使用本项目新建的管理员库") from error
+        if admins != [(username,)] or used or _published_revision(db) is not None:
+            raise PublishError("拒绝对已有内容或管理员不匹配的数据库执行新站初始化")
     helper = ROOT / "scripts" / "publish_site_settings.mjs"
     if not helper.is_file():
         raise PublishError("缺少站点设置发布辅助脚本")
@@ -75,6 +88,9 @@ def bootstrap(
         with closing(sqlite3.connect(migrated)) as source, closing(sqlite3.connect(db)) as target:
             source.backup(target)
         validate_frozen(db)
+    if initialize_only:
+        return {"status": "initialized", "publishedRevision": revision, "siteSettings": published,
+                "seed": migration}
     build = live_release.build_release(
         db, media, root, mode="production", node=node,
         source_commit=source_commit, keep=keep, activate=activate,
@@ -97,14 +113,16 @@ def main(argv=None):
     parser.add_argument("--node", default="node")
     parser.add_argument("--source-commit")
     parser.add_argument("--keep", type=int, default=live_release.DEFAULT_KEEP)
-    parser.add_argument("--staged-only", action="store_true", help="仅构建并暂存，不切换指针（排障用）")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--initialize-only", action="store_true", help="仅将仓库内置内容写入新站管理员库，不构建、不切换")
+    mode.add_argument("--staged-only", action="store_true", help="仅构建并暂存，不切换指针（排障用）")
     args = parser.parse_args(argv)
     try:
         os.umask(0o022)
         result = bootstrap(
             args.database, args.admin, args.media_dir, args.release_root,
             node=args.node, source_commit=args.source_commit,
-            keep=args.keep, activate=not args.staged_only,
+            keep=args.keep, activate=not args.staged_only, initialize_only=args.initialize_only,
         )
     except Exception as error:  # noqa: BLE001 - 不向终端泄露内部堆栈
         print(json.dumps(
