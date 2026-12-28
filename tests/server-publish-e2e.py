@@ -3,6 +3,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 import os
+import json
+import sqlite3
+import time
 import subprocess
 import sys
 
@@ -97,6 +100,56 @@ def main():
                 raise AssertionError("错误探针未阻止切换")
             assert os.readlink(live / "current") == original
             assert not os.path.lexists(live / "previous")
+        # Production promotion must work without an Astro/Vite build on the target.
+        target = lab / "target"
+        live_release.init_root(target)
+        a = first["release"]["releaseId"]
+        b = Path(original).name
+        def switch(action, version, current, *, error=None, digest=None):
+            receipt = live_release.receipt_path(live, version)
+            args = [sys.executable, "-B", "scripts/live_release.py", action,
+                    "--database", str(db), "--media-dir", str(media),
+                    "--release-root", str(target), "--version", version,
+                    "--receipt-sha256", digest or live_release.ops.digest(receipt)[1]]
+            if action == "promote":
+                args.extend(["--from-root", str(live)])
+            args.extend(["--expected-current", current] if current else ["--initial"])
+            peak = 0
+            with subprocess.Popen(args, cwd=ROOT, stdout=subprocess.PIPE,
+                                  text=True, start_new_session=True) as proc:
+                while proc.poll() is None:
+                    rows = subprocess.check_output(["ps", "-eo", "sid=,rss="], text=True)
+                    peak = max(peak, sum(int(row.split()[1]) for row in rows.splitlines()
+                                         if int(row.split()[0]) == proc.pid))
+                    time.sleep(.05)
+                result = json.loads(proc.stdout.read())
+            if error:
+                assert proc.returncode and error in result["error"], result
+                return
+            assert proc.returncode == 0 and result["current"] == version, result
+            assert 0 < peak < 256 * 1024, peak
+            print(f"{action} peak RSS {peak} KiB")
+        with local_http(target / "current") as front, patch.dict(os.environ, {
+            "PORTAL_FRONT_HEALTH": front, "PORTAL_API_HEALTH": front + "/health",
+        }):
+            switch("promote", a, None, digest="0"*64, error="摘要")
+            switch("promote", a, None)
+            switch("promote", b, a)
+            switch("rollback", a, a, error="预期")
+            switch("rollback", a, b)
+            assert os.readlink(target / "current") == "releases/" + a
+            assert os.readlink(target / "previous") == "releases/" + b
+            html = target / "previous" / "index.html"
+            saved = html.read_bytes()
+            html.write_bytes(saved + b"changed")
+            switch("rollback", b, a, error="文件清单")
+            html.write_bytes(saved)
+            with sqlite3.connect(db) as conn:
+                assert conn.execute("DELETE FROM published WHERE slug='tested-server-worker'").rowcount == 1
+            conn.close()
+            switch("rollback", b, a, error="公开内容")
+            assert os.readlink(target / "current") == "releases/" + a
+            assert not list((target / "current").glob(".receipt*"))
         assert not list((lab/"worker").rglob("source.sqlite"))
     print("Linux 本机发布验收：SQLite 已发布→真实构建→归档→原子生效，水位不变不重建。")
 

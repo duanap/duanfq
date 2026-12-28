@@ -430,3 +430,30 @@ test("管理端发布、撤回、删除、站点设置发布、手动重试与�
     await plainApp.close();
   }
 });
+
+test("只接受显式启用的本机单跳代理，访客限流互相隔离", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "portal-proxy-"));
+  const store = openStore(join(home, "db.sqlite"));
+  t.after(async () => {
+    store.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  for (const [localProxy, remoteAddress, separate] of [
+    [true, "127.0.0.1", true],
+    [false, "127.0.0.1", false],
+    [true, "192.0.2.1", false],
+  ] as const) {
+    const app = await makeApp({ store, origin: "https://portal.example", localProxy });
+    try {
+      const probe = async (client: string) => (await app.inject({
+        method: "GET", url: "/health", remoteAddress,
+        headers: { "x-forwarded-for": client },
+      })).statusCode;
+      for (let i = 0; i < 150; i++) assert.equal(await probe("192.0.2.10"), 200);
+      assert.equal(await probe("192.0.2.11, 192.0.2.10"), 429);
+      assert.equal(await probe("192.0.2.12"), separate ? 200 : 429);
+    } finally {
+      await app.close();
+    }
+  }
+});

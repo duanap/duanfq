@@ -7,6 +7,8 @@ module.exports = {
     script: "src/server.ts",
     interpreter: process.env.PORTAL_RELEASE_NODE || "/srv/portal/runtime/node/bin/node",
     node_args: "--env-file=/srv/portal/config/api.env",
+    uid: "portal",
+    gid: "portal",
     instances: 1,
     exec_mode: "fork",
     watch: false,
