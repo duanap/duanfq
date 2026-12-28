@@ -35,10 +35,37 @@
 - portal_ops.py 的 backup 支持 --media，将 SQLite 一致快照与独立媒体目录一起备份。恢复在隔离目录验证，不能覆盖运行中的旧站。EdgeOne 若启用，仅作加速；对管理端和全部 API（包括内容图片）不缓存。
 
 
+### 低内存主机的默认流程
+
+本流程将构建与交付分离。站点只有一个 API 实例，不使用其他站点的数据库、媒体、凭据或定时器。不会把生产内容发给公有 CI。示例在 Linux 执行，均须先核实目录、版本、权限与环境变量。外部发布模式不设置 PORTAL_RELEASE_ROOT，后台操作仅改变内容快照；静态页面要等可信私有构建机重新交付。撤回时先封禁对应 URL 和清缓存，确认新版已生效才能解除。
+
+1. 使用专属非特权 portal 账号，私有数据目录权限 0700。首次从空目录开始，PORTAL_DATABASE 指向尚不存在的新文件。用交互式终端运行 node apps/api/src/bootstrap.ts "$OWNER" 设置首个管理员。保持 API 停止，用 live_release.py init 初始化新根，再运行 bootstrap_portal.py --initialize-only。该模式只写本项目自带的文章、作品、动态和初始设置，不运行 Astro 或 Vite，不适用于已有业务库。没有从旧站导入任何内容。若不希望公开内置稿，先在隔离环境审核、撤回并重新生成快照。
+2. 私有构建机使用审核过的同一提交和锁定依赖，输入为停写期间制作的 SQLite 一致副本及媒体副本。构建机不可公开，任务结束清理敏感副本。初始化独立根，运行 publish --staged-only，保存返回的 releaseId、sourceCommit、contentRevision 和 receiptSha256。发布人通过独立可信渠道记录收据摘要，不能直接相信下载包内附带的摘要。
+3. 仅传输发布根标记、对应版本的 releases 子目录和根目录下 .receipt-版本.json 到新的私有收件目录。站点根目录只读 www/current。收件目录只允许发布用户写入，禁止软链接、共享写入及外部访问。目标端使用同提交的完整校验代码、Node 和 Python；不启动打包器。设置探针并保证 API 服务健康、锁定业务写入和定时任务。保留最近五个版本及对应收据。首次传 --initial，后续必须传 --expected-current 和先前记录的当前版本。
+4. 用 curl 验证版本、后台、主要页面、匿名访问和媒体权限。正式回滚仅允许 previous，且重新导出的公开内容摘要、服务器媒体和文件清单都要匹配。旧版无收据、内容变化、收据不可信时禁止回滚，应以当前公开快照重建已知良好的代码。探针失败恢复原指针，仍需检查页面是否含已撤回内容；若不安全则维持维护页。命令不回写数据库，不替换 API，不执行 CDN 刷新。失败后若该目录已暂存，重新交付使用新版本号，禁止覆盖。
+
+~~~bash
+# 新站，先准备管理员库与空媒体目录
+python3 scripts/live_release.py init --root "$LIVE"
+python3 scripts/bootstrap_portal.py --initialize-only --database "$PORTAL_DATABASE" --admin "$OWNER" --media-dir "$MEDIA" --release-root "$LIVE"
+
+# 可信构建机，BUILD 为全新独立目录
+python3 scripts/live_release.py init --root "$BUILD"
+python3 scripts/live_release.py publish --staged-only --mode production --database "$COPY_DB" --media-dir "$COPY_MEDIA" --release-root "$BUILD"
+
+# 目标端。先导出 PORTAL_FRONT_HEALTH、PORTAL_API_HEALTH。下例为非首次交付。
+python3 scripts/live_release.py promote --from-root "$INBOX" --database "$PORTAL_DATABASE" --media-dir "$MEDIA" --release-root "$LIVE" --version "$NEXT" --receipt-sha256 "$NEXT_HASH" --expected-current "$CURRENT"
+
+# 仅在确需回滚时单独执行
+python3 scripts/live_release.py rollback --database "$PORTAL_DATABASE" --media-dir "$MEDIA" --release-root "$LIVE" --version "$CURRENT" --receipt-sha256 "$CURRENT_HASH" --expected-current "$NEXT"
+~~~
+
+限流默认按直连地址。只有 Nginx 独占回环代理入口、可信源范围准确、边缘真实地址经验证且 Nginx 覆盖来访转发头后才设 PORTAL_LOCAL_PROXY=1。进行伪造头、多客户端隔离和直连绕过复验。PM2 模板显式使用 portal 用户与组，须先创建并检查运行身份；宝塔登记项目和反向代理，PM2 单实例，不重复拉起。
+
 ### 自托管运行方式
 
 - 在宝塔登记 Node 项目，由 PM2 按 deploy/ecosystem.config.cjs 管理一个 API 实例。宝塔反向代理管理域名，Nginx 根目录仅指向 www/current。不要并行启动 systemd 服务或定时发布器。
 - 自动重建需要完整且锁定依赖的源码树，包括 scripts、deploy 和前后台依赖。仅复制独立 API 产物不能重建。环境文件放在站点外，权限 0600。使用 deploy/portal-server.env.example 指定路径和探针。移除 PORTAL_RELEASE_ROOT 可关闭自动发布。
-- 新建专属发布目录使用 python scripts/live_release.py init --root <绝对路径>。初始迁移仅在独立副本验证并备份后执行，避免并发写入。首次可用 bootstrap_portal.py --staged-only 验证构建，暂存不切换。此脚本仍会写入指定数据库。
+- 新建专属发布目录使用 python scripts/live_release.py init --root <绝对路径>。新站只用本项目内置内容，不接入旧站数据库。首次可用 bootstrap_portal.py --staged-only 验证构建，暂存不切换。此脚本仍会写入指定数据库。
 - 发布、撤回、删除、站点设置和定时任务由 API 触发，概览可查看状态和重试。构建锁覆盖冻结、构建、切换和清理。发现遗留锁先确认进程状态。切换后校验回环根地址下的 release-version.json 和 API /health，失败恢复原指针。撤回后若重建失败，仍需检查旧 HTML 和缓存。
 - scripts/publish_server_once.py 仅用于独立归档演练，使用 portal_ops 初始化的隔离目录，不能与 live_release.py 共用发布根。tests/server-publish-e2e.py 在 Linux 临时目录验证归档、重复发布、实际 Node 调用 Python、健康探针与回退。生产流程保留历史静态目录，另行备份数据库和媒体。

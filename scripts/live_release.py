@@ -7,7 +7,7 @@ from __future__ import annotations
 import argparse
 from contextlib import closing
 from datetime import datetime, timezone
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -457,9 +457,11 @@ def switch_verified(args):
             if not importing and (not active or ops.get_pointer(root, "previous") != version):
                 raise PublishError("只允许回滚到已确认的上一版本")
             path = ops.existing(receipt_path(source, version), directory=False)
-            if path.stat().st_size > 8 * 1024 * 1024 or ops.digest(path)[1] != args.receipt_sha256:
+            with path.open("rb") as stream:
+                raw = stream.read(8 * 1024 * 1024 + 1)
+            if len(raw) > 8 * 1024 * 1024 or sha256(raw).hexdigest() != args.receipt_sha256:
                 raise PublishError("版本收据摘要不匹配")
-            receipt = json.loads(path.read_bytes())
+            receipt = json.loads(raw)
             if (receipt.get("format") != 1 or receipt.get("version") != version
                     or receipt.get("mode") != "production"):
                 raise PublishError("目标不是对应的生产版本")

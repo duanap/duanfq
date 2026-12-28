@@ -64,6 +64,16 @@ def main():
         live = lab / "live"
         live_release.init_root(live)
         from bootstrap_portal import bootstrap
+        fresh = lab / "fresh.sqlite"
+        fresh_source = source.split("const initial=")[0] + "} finally { store.close(); }"
+        subprocess.run(["node", "--input-type=module", "-e", fresh_source, str(fresh)], cwd=ROOT, check=True)
+        init_cmd = [sys.executable, "-B", "scripts/bootstrap_portal.py", "--initialize-only",
+                    "--database", str(fresh), "--admin", "test-owner", "--media-dir", str(media),
+                    "--release-root", str(live), "--node", "node"]
+        assert json.loads(subprocess.check_output(init_cmd, cwd=ROOT))["status"] == "initialized"
+        assert not list((live / "releases").iterdir())
+        repeated = subprocess.run(init_cmd, cwd=ROOT, capture_output=True)
+        assert repeated.returncode and "已有内容" in json.loads(repeated.stdout)["error"]
         initial = lab / "initial.sqlite"
         unpublished = source.replace("store.siteSettings.publish(draft.revision,admin,now);", "")
         subprocess.run(["node", "--input-type=module", "-e", unpublished, str(initial)],
@@ -115,9 +125,13 @@ def main():
                 args.extend(["--from-root", str(live)])
             args.extend(["--expected-current", current] if current else ["--initial"])
             peak = 0
+            started = time.monotonic()
             with subprocess.Popen(args, cwd=ROOT, stdout=subprocess.PIPE,
                                   text=True, start_new_session=True) as proc:
                 while proc.poll() is None:
+                    if time.monotonic() - started > 60:
+                        proc.kill()
+                        raise TimeoutError("切换命令超时")
                     rows = subprocess.check_output(["ps", "-eo", "sid=,rss="], text=True)
                     peak = max(peak, sum(int(row.split()[1]) for row in rows.splitlines()
                                          if int(row.split()[0]) == proc.pid))
@@ -136,6 +150,10 @@ def main():
             switch("promote", a, None)
             switch("promote", b, a)
             switch("rollback", a, a, error="预期")
+            with patch.dict(os.environ, {"PORTAL_API_HEALTH": front + "/bad-health"}):
+                switch("rollback", a, b, error="已恢复原指针")
+            assert os.readlink(target / "current") == "releases/" + b
+            assert os.readlink(target / "previous") == "releases/" + a
             switch("rollback", a, b)
             assert os.readlink(target / "current") == "releases/" + a
             assert os.readlink(target / "previous") == "releases/" + b
