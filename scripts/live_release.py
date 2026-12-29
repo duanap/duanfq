@@ -266,6 +266,37 @@ def build_release(database, media_dir, release_root_dir, **options):
         raise PublishError(str(error)) from error
 
 
+def render_static(source, node, env, rendered):
+    astro_package = source / "node_modules" / "astro"
+    info = astro_package / "package.json"
+    if not info.is_file():
+        raise PublishError("请先在源码目录安装锁定依赖")
+    astro = astro_package / json.loads(info.read_text(encoding="utf-8"))["bin"]["astro"]
+    result = subprocess.run(
+        [node, str(astro_package / astro), "build", "--outDir", str(rendered)],
+        cwd=source, env=env, check=False, stdout=sys.stderr,
+    )
+    if result.returncode:
+        raise PublishError("Astro 静态前台构建失败，保留上一版")
+    admin_source = source / "apps" / "admin"
+    vite_package = admin_source / "node_modules" / "vite"
+    vite_info = vite_package / "package.json"
+    if not vite_info.is_file():
+        raise PublishError("请先在源码目录安装后台管理端依赖")
+    vite_bin = json.loads(vite_info.read_text(encoding="utf-8")).get("bin")
+    vite_entry = vite_bin.get("vite") if isinstance(vite_bin, dict) else vite_bin
+    vite = vite_package / vite_entry if isinstance(vite_entry, str) else None
+    if vite is None or not vite.is_file():
+        raise PublishError("后台管理端构建入口无效")
+    result = subprocess.run(
+        [node, str(vite), "build", "--outDir", str(rendered / "admin"),
+         "--configLoader", "native", "--bypass-lock"],
+        cwd=admin_source, env=env, check=False, stdout=sys.stderr,
+    )
+    if result.returncode:
+        raise PublishError("管理端静态构建失败，保留上一版")
+
+
 def _build_release(
     database,
     media_dir,
@@ -326,34 +357,12 @@ def _build_release(
         )
         media_receipt = collect_media_references(inputs, server_db=frozen, media_dir=media)
         rendered = temp / "rendered"
-        astro_package = source / "node_modules" / "astro"
-        info = astro_package / "package.json"
-        if not info.is_file():
-            raise PublishError("请先在源码目录安装锁定依赖")
-        astro = astro_package / json.loads(info.read_text(encoding="utf-8"))["bin"]["astro"]
-        result = subprocess.run(
-            [node, str(astro_package / astro), "build", "--outDir", str(rendered)],
-            cwd=source, env=env, check=False, stdout=sys.stderr,
-        )
-        if result.returncode:
-            raise PublishError("Astro 静态前台构建失败，保留上一版")
-        admin_source = source / "apps" / "admin"
-        vite_package = admin_source / "node_modules" / "vite"
-        vite_info = vite_package / "package.json"
-        if not vite_info.is_file():
-            raise PublishError("请先在源码目录安装后台管理端依赖")
-        vite_bin = json.loads(vite_info.read_text(encoding="utf-8")).get("bin")
-        vite_entry = vite_bin.get("vite") if isinstance(vite_bin, dict) else vite_bin
-        vite = vite_package / vite_entry if isinstance(vite_entry, str) else None
-        if vite is None or not vite.is_file():
-            raise PublishError("后台管理端构建入口无效")
-        result = subprocess.run(
-            [node, str(vite), "build", "--outDir", str(rendered / "admin"),
-             "--configLoader", "native", "--bypass-lock"],
-            cwd=admin_source, env=env, check=False, stdout=sys.stderr,
-        )
-        if result.returncode:
-            raise PublishError("管理端静态构建失败，保留上一版")
+        builder = os.environ.get("PORTAL_BUILD_SSH", "").strip()
+        if builder:
+            from remote_build import request_build
+            request_build(builder, inputs, manifest, rendered)
+        else:
+            render_static(source, node, env, rendered)
         validate_rendered(rendered)
         if activate:
             from publish_server_once import watermark

@@ -27,7 +27,21 @@ def atomic_json(path, payload):
 
 
 @contextmanager
-def acquire(parent):
+def acquire(parent, *, advisory=False):
+    if os.name == "posix" and (advisory or (parent / ".portal-release-root").exists()):
+        import fcntl
+        if (parent / ".blog-worker-lock").exists():
+            raise JobError("检测到旧发布锁，请先核实旧进程")
+        fd = os.open(parent / ".portal-worker.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise JobError("已有发布任务；不会并发覆盖") from error
+            yield
+        finally:
+            os.close(fd)
+        return
     lock=parent/".blog-worker-lock"
     try:
         lock.mkdir()

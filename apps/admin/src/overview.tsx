@@ -19,17 +19,18 @@ const date = new Intl.DateTimeFormat("zh-CN", {
 
 function releaseSummary(release: AdminReleaseStatus): string {
   if (release.state === "disabled")
-    return "本机静态重建未启用；当前仅提供 API。";
+    return "静态重建未启用；当前仅提供 API。";
   if (release.state === "idle")
     return release.queued
       ? "静态站重建已排队。"
-      : "尚未执行本机静态重建。";
+      : "尚未执行静态重建。";
   if (release.state === "running")
     return release.queued
       ? "正在重建静态站；完成后会按最新数据再重建一次。"
       : "正在重建静态站…";
   if (release.state === "ready")
     return `最近重建成功：${release.releaseId ?? "未知版本"}。`;
+  if (release.queued) return `构建暂时失败，已安排自动重试：${release.error ?? "等待恢复"}。`;
   return `最近重建失败：${release.error ?? "未知错误"}；线上保留上一版本。`;
 }
 
@@ -71,6 +72,34 @@ export default function Overview({ request, csrf, onUnauthorized }: Props) {
       });
     return () => controller.abort();
   }, [request, onUnauthorized, refresh]);
+
+  const watchRelease = view.status === "ready" && view.data.release.enabled;
+  useEffect(() => {
+    if (!watchRelease || retrying) return;
+    const controller = new AbortController();
+    let pending = false;
+    const timer = window.setInterval(async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const { data } = await request<{ data: AdminReleaseStatus }>("/release", {
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted)
+          setView((old) => old.status === "ready"
+            ? { ...old, data: { ...old.data, release: data } } : old);
+      } catch (error) {
+        if (!controller.signal.aborted && error instanceof Object &&
+            "status" in error && error.status === 401) onUnauthorized(null);
+      } finally {
+        pending = false;
+      }
+    }, 5000);
+    return () => {
+      window.clearInterval(timer);
+      controller.abort();
+    };
+  }, [watchRelease, retrying, request, onUnauthorized]);
 
   async function retryRelease() {
     if (view.status !== "ready" || retrying || !csrf) return;
@@ -238,7 +267,7 @@ export default function Overview({ request, csrf, onUnauthorized }: Props) {
           )}
           <p>
             <small>
-              以上时间为北京时间。静态发布状态来自本机重建记录；备份状态未接入工作台，不显示推测状态。
+              以上时间为北京时间。静态发布状态来自静态重建记录；备份状态未接入工作台，不显示推测状态。
             </small>
           </p>
         </>

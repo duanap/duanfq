@@ -49,6 +49,8 @@ location ^~ /_astro/ {
 }
 
 location / {
+    # Keep admin, API and the version probe reachable during a withdrawal.
+    if (-f /srv/portal/www/.withdraw-pending) { return 503; }
     try_files $uri $uri/ =404;
     add_header Cache-Control "no-cache, must-revalidate" always;
     add_header X-Content-Type-Options "nosniff" always;
