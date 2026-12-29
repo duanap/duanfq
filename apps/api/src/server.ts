@@ -67,6 +67,7 @@ try {
       app.log.error("处理定时发布队列失败；等待数据库恢复");
     }
   };
+  if (process.env.PORTAL_BUILD_SSH) release.trigger("startup");
   sweep();
   worker = setInterval(sweep, 15_000).unref();
 } catch (error) {

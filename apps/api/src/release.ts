@@ -104,6 +104,9 @@ export function releaseConfigFromEnv(
   const database = absoluteNoParent(options.database, "PORTAL_DATABASE ");
   const mediaDir = absoluteNoParent(options.mediaDir, "PORTAL_MEDIA ");
   const rawRoot = env.PORTAL_RELEASE_ROOT?.trim() ?? "";
+  if (env.PORTAL_BUILD_SSH !== undefined &&
+      (!rawRoot || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,100}$/.test(env.PORTAL_BUILD_SSH)))
+    throw new Error("独立构建需要有效的 SSH 别名和发布根");
   const enabled = rawRoot !== "";
   const releaseRoot = enabled
     ? absoluteNoParent(rawRoot, "PORTAL_RELEASE_ROOT ")
@@ -472,6 +475,10 @@ export function makeReleaseManager(
     };
   }
   const releaseRoot = config.releaseRoot;
+  const remote = Boolean(config.env.PORTAL_BUILD_SSH);
+  const hold = join(releaseRoot, ".withdraw-pending");
+  let attempts = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
   const runner = dependencies.runner ?? runLiveRelease;
   const log = dependencies.log;
   let loaded = readPersistedStatus(config.statusFile);
@@ -514,7 +521,7 @@ export function makeReleaseManager(
       } catch {
         // 临时文件可能尚未创建或已经改名。
       }
-      log?.("error", "无法写入本机静态重建状态文件");
+      log?.("error", "无法写入静态重建状态文件");
     }
   }
 
@@ -575,7 +582,16 @@ export function makeReleaseManager(
       let outcome: ReleaseOutcome | null = null;
       let failure: unknown = null;
       try {
-        outcome = parseReleaseOutcome(await operation);
+        const published = parseReleaseOutcome(await operation);
+        if (remote && !closed && pendingReason === null) {
+          try {
+            unlinkSync(hold);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          }
+        }
+        outcome = published;
+        attempts = 0;
       } catch (error) {
         failure = error;
       }
@@ -583,7 +599,7 @@ export function makeReleaseManager(
       if (closed) {
         if (outcome) {
           applySuccess(outcome);
-          log?.("info", `本机静态重建完成：${outcome.releaseId}`);
+          log?.("info", `静态重建完成：${outcome.releaseId}`);
         } else {
           const error = safeError(failure);
           status = {
@@ -593,7 +609,7 @@ export function makeReleaseManager(
             error,
             finishedAt: Date.now(),
           };
-          log?.("error", `本机静态重建失败：${error}`);
+          log?.("error", `静态重建失败：${error}`);
         }
         active = null;
         persist();
@@ -601,7 +617,7 @@ export function makeReleaseManager(
       }
       if (outcome) {
         applySuccess(outcome);
-        log?.("info", `本机静态重建完成：${outcome.releaseId}`);
+        log?.("info", `静态重建完成：${outcome.releaseId}`);
       } else {
         const error = safeError(failure);
         status = {
@@ -611,7 +627,13 @@ export function makeReleaseManager(
           error,
           finishedAt: Date.now(),
         };
-        log?.("error", `本机静态重建失败：${error}`);
+        log?.("error", `静态重建失败：${error}`);
+      }
+      if (remote && !outcome && pendingReason === null) {
+        const delay = Math.min(300_000, 5000 * 2 ** Math.min(attempts++, 6));
+        status.queued = true;
+        retryTimer = setTimeout(() => trigger("auto-retry"), delay);
+        retryTimer.unref();
       }
       persist();
       if (pendingReason !== null) {
@@ -631,6 +653,14 @@ export function makeReleaseManager(
 
   function trigger(reason: string): AdminReleaseStatus {
     if (closed) return current();
+    clearTimeout(retryTimer);
+    if (remote && (reason === "withdraw" || reason === "deleteDraft")) {
+      try {
+        closeSync(openSync(hold, "a", 0o600));
+      } catch {
+        log?.("error", "无法设置撤回保护，需立即隔离旧页面");
+      }
+    }
     const normalized = normalizedReason(reason);
     if (active) {
       pendingReason = normalized;
@@ -652,6 +682,7 @@ export function makeReleaseManager(
     close: () => {
       if (closing) return closing;
       closed = true;
+      clearTimeout(retryTimer);
       pendingReason = null;
       if (status.queued) {
         status = { ...status, queued: false };

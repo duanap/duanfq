@@ -34,14 +34,17 @@
             SOURCE="$(pwd -P)"
             PUB_TEST="$(mktemp -d)/publication-source"
             git worktree add --detach "$PUB_TEST" "$COMMIT"
+            BUILDER="$(mktemp -d)/private-builder"
+            git worktree add --detach "$BUILDER" "$COMMIT"
             (
               cd "$PUB_TEST"
               for PROJECT in . apps/api apps/admin; do
                 cp -a "$SOURCE/$PROJECT/node_modules" "$PROJECT/"
+                cp -a "$SOURCE/$PROJECT/node_modules" "$BUILDER/$PROJECT/"
               done
               test "$(git rev-parse HEAD)" = "$COMMIT"
               test -z "$(git status --porcelain --untracked-files=all)"
-              python -B tests/server-publish-e2e.py
+              PORTAL_CI_BUILDER="$BUILDER" python -B tests/server-publish-e2e.py
             )
         - name: 浏览器功能与原版严格视觉门禁
           script: |

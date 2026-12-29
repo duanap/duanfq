@@ -74,6 +74,9 @@ def main():
         assert not list((live / "releases").iterdir())
         repeated = subprocess.run(init_cmd, cwd=ROOT, capture_output=True)
         assert repeated.returncode and "已有内容" in json.loads(repeated.stdout)["error"]
+        if os.environ.get("PORTAL_CI_BUILDER"):
+            from auto_release_fixture import exercise
+            exercise(lab, fresh, media, local_http)
         initial = lab / "initial.sqlite"
         unpublished = source.replace("store.siteSettings.publish(draft.revision,admin,now);", "")
         subprocess.run(["node", "--input-type=module", "-e", unpublished, str(initial)],
