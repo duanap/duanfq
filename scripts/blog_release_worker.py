@@ -27,8 +27,8 @@ def atomic_json(path, payload):
 
 
 @contextmanager
-def acquire(parent):
-    if os.name == "posix" and (parent / ".portal-release-root").exists():
+def acquire(parent, *, advisory=False):
+    if os.name == "posix" and (advisory or (parent / ".portal-release-root").exists()):
         import fcntl
         if (parent / ".blog-worker-lock").exists():
             raise JobError("检测到旧发布锁，请先核实旧进程")

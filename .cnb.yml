@@ -32,6 +32,7 @@
             corepack pnpm check:package
             COMMIT="$(git rev-parse HEAD)"
             SOURCE="$(pwd -P)"
+            python -m pip install --disable-pip-version-check asyncssh==2.21.1
             PUB_TEST="$(mktemp -d)/publication-source"
             git worktree add --detach "$PUB_TEST" "$COMMIT"
             BUILDER="$(mktemp -d)/private-builder"

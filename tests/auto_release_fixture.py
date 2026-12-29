@@ -1,5 +1,8 @@
-"""Real API, separate builder checkout and production wire protocol; SSH transport replaced in CI."""
+"""Real API, separate builder checkout and production wire protocol; ephemeral loopback SSH server in CI."""
+import asyncio
 import json
+import threading
+import asyncssh
 import os
 from pathlib import Path
 import socket
@@ -17,25 +20,71 @@ def exercise(lab, database, media, local_http):
     target = lab / "auto"
     live_release.init_root(target)
     status = lab / "auto-status.json"
-    transport = lab / "ssh"
     builder = Path(os.environ["PORTAL_CI_BUILDER"])
     assert builder.resolve() != ROOT.resolve()
-    transport.write_text("""#!/usr/bin/env python3
-import os, sys, pathlib
-assert sys.argv[-2:] == ["private-ci", "portal-build"]
-assert "PORTAL_DATABASE" not in os.environ
-base = pathlib.Path(__file__).parent
-if (base / "offline").exists():
-    sys.exit(42)
-payload = sys.stdin.buffer.read()
-assert b"private-synthetic-fixture" not in payload and b"never-send-private" not in payload
-import subprocess
-os.environ["SSH_ORIGINAL_COMMAND"]="portal-build"
-with (base/"builder.log").open("ab") as log:
-    sys.exit(subprocess.run([sys.executable, "-B", "scripts/remote_build.py"],
-             cwd=BUILDER, input=payload, stderr=log).returncode)
-""".replace("cwd=BUILDER", "cwd=" + repr(str(builder))))
-    transport.chmod(0o700)
+    config = lab / "ssh_config"
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    host = asyncssh.generate_private_key("ssh-ed25519")
+    private = lab / "identity"
+    private.write_bytes(key.export_private_key())
+    private.chmod(0o600)
+    known = lab / "known_hosts"
+    ready = threading.Event()
+    loop = asyncio.new_event_loop()
+
+    class Server(asyncssh.SSHServer):
+        def begin_auth(self, username):
+            return True
+
+        def public_key_auth_supported(self):
+            return True
+
+        def validate_public_key(self, username, public):
+            return username == "fixture" and public == key.convert_to_public()
+
+    async def handle(channel):
+        try:
+            assert channel.command == "portal-build"
+            if (lab / "offline").exists():
+                channel.exit(42)
+                return
+            payload = await channel.stdin.read()
+            assert b"private-synthetic-fixture" not in payload and b"never-send-private" not in payload
+            with (lab/"builder.log").open("ab") as log:
+                proc = await asyncio.create_subprocess_exec(
+                    sys.executable, "-B", "scripts/remote_build.py", cwd=builder,
+                    env={"PATH":os.environ["PATH"], "HOME":os.environ["HOME"],
+                         "SSH_ORIGINAL_COMMAND":channel.command},
+                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                    stderr=log)
+                output, _ = await proc.communicate(payload)
+                channel.stdout.write(output)
+                await channel.stdout.drain()
+                channel.exit(proc.returncode)
+        except Exception:
+            channel.exit(1)
+            raise
+
+    async def listen():
+        listener = await asyncssh.create_server(Server, "127.0.0.1", 0,
+                    server_host_keys=[host], process_factory=handle, encoding=None)
+        port = listener.get_port()
+        known.write_bytes(f"[127.0.0.1]:{port} ".encode() + host.export_public_key())
+        config.write_text(f"Host private-ci\n HostName 127.0.0.1\n Port {port}\n User fixture\n"
+                          f" IdentityFile {private}\n IdentitiesOnly yes\n UserKnownHostsFile {known}\n")
+        ready.set()
+        return listener
+
+    def serve():
+        listener = loop.run_until_complete(listen())
+        loop.run_forever()
+        listener.close()
+        loop.run_until_complete(listener.wait_closed())
+        loop.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    assert ready.wait(10)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -55,7 +104,11 @@ with (base/"builder.log").open("ab") as log:
             return result
 
     def wait(state="ready", previous=None):
+        nonlocal peak
         for _ in range(900):
+            rows = subprocess.check_output(["ps", "-eo", "sid=,rss="], text=True)
+            peak = max(peak, sum(int(row.split()[1]) for row in rows.splitlines()
+                                 if int(row.split()[0]) == proc.pid))
             if proc.poll() is not None:
                 raise AssertionError("API exited")
             if status.exists():
@@ -65,8 +118,9 @@ with (base/"builder.log").open("ab") as log:
             time.sleep(.1)
         raise AssertionError(status.read_text() if status.exists() else "missing status")
 
+    peak = 0
     with local_http(target / "current") as front, (lab/"server.log").open("wb") as log:
-        env = dict(os.environ, PATH=str(lab)+os.pathsep+os.environ["PATH"],
+        env = dict(os.environ, PORTAL_BUILD_SSH_CONFIG=str(config),
                    PORTAL_RELEASE_ROOT=str(target), PORTAL_BUILD_SSH="private-ci",
                    PORTAL_RELEASE_SOURCE=str(ROOT), PORTAL_RELEASE_STATUS=str(status),
                    PORTAL_DATABASE=str(database), PORTAL_MEDIA=str(media), PORTAL_ORIGIN=origin,
@@ -74,7 +128,7 @@ with (base/"builder.log").open("ab") as log:
                    PORTAL_API_HEALTH=origin+"/health")
         def start():
             return subprocess.Popen(["node", "apps/api/src/server.ts"], cwd=ROOT,
-                                    env=env, stdout=log, stderr=log)
+                                    env=env, stdout=log, stderr=log, start_new_session=True)
         def stop():
             proc.terminate()
             proc.wait(timeout=15)
@@ -118,7 +172,8 @@ with (base/"builder.log").open("ab") as log:
             proc = start()
             wait(previous=fourth)
             assert b"AutoSecond" in urlopen(url).read()
-            print("AUTO-OK publish edit withdraw retry restart private-draft")
+            print(f"AUTO-OK SSH publish edit withdraw retry restart private-draft peak RSS {peak} KiB")
+            assert 0 < peak < 384 * 1024
         except Exception:
             for name in ("server.log","builder.log"):
                 if (lab/name).exists():
@@ -126,3 +181,5 @@ with (base/"builder.log").open("ab") as log:
             raise
         finally:
             stop()
+            loop.call_soon_threadsafe(loop.stop)
+            thread.join(timeout=10)

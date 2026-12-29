@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory, TemporaryFile
 
 from blog_publish import PublishError, ROOT
-from lifecycle_publish import PRIVATE_INPUT_NAMES, MANIFEST_NAME, SNAPSHOTS
+from lifecycle_publish import PRIVATE_INPUT_NAMES, MANIFEST_NAME
 import live_release as live
 
 MAX_INPUT = 64 << 20
@@ -72,7 +72,9 @@ def receive_tree(stream, folder, expected=None):
 def request_build(alias, inputs, manifest, rendered):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,100}", alias):
         raise PublishError("仅允许配置 SSH 主机别名")
-    command = ["ssh", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
+    config = os.environ.get("PORTAL_BUILD_SSH_CONFIG")
+    flags = ["-F", str(live.ops.existing(config, directory=False))] if config else []
+    command = ["ssh", *flags, "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
                "-oForwardAgent=no", "-oClearAllForwardings=yes", "-oConnectTimeout=10",
                alias, "portal-build"]
     with TemporaryFile(dir=inputs.parent) as request, TemporaryFile(dir=inputs.parent) as reply:
@@ -98,7 +100,7 @@ def worker():
         raise PublishError("构建命令无效")
     scratch = ROOT / "test-results"
     scratch.mkdir(mode=0o700, exist_ok=True)
-    with acquire(scratch), TemporaryDirectory(dir=scratch) as work:
+    with acquire(scratch, advisory=True), TemporaryDirectory(dir=scratch) as work:
         inputs = Path(work) / "inputs"
         rendered = Path(work) / "rendered"
         manifest = receive_tree(sys.stdin.buffer, inputs)

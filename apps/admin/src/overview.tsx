@@ -73,6 +73,34 @@ export default function Overview({ request, csrf, onUnauthorized }: Props) {
     return () => controller.abort();
   }, [request, onUnauthorized, refresh]);
 
+  const watchRelease = view.status === "ready" && view.data.release.enabled;
+  useEffect(() => {
+    if (!watchRelease || retrying) return;
+    const controller = new AbortController();
+    let pending = false;
+    const timer = window.setInterval(async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const { data } = await request<{ data: AdminReleaseStatus }>("/release", {
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted)
+          setView((old) => old.status === "ready"
+            ? { ...old, data: { ...old.data, release: data } } : old);
+      } catch (error) {
+        if (!controller.signal.aborted && error instanceof Object &&
+            "status" in error && error.status === 401) onUnauthorized(null);
+      } finally {
+        pending = false;
+      }
+    }, 5000);
+    return () => {
+      window.clearInterval(timer);
+      controller.abort();
+    };
+  }, [watchRelease, retrying, request, onUnauthorized]);
+
   async function retryRelease() {
     if (view.status !== "ready" || retrying || !csrf) return;
     setRetrying(true);
