@@ -60,8 +60,11 @@ def credentials():
     if path.stat().st_mode & 0o077:
         raise PublishError("CNB 暂停：凭据文件必须为私有")
     cfg = json.loads(path.read_text())
-    if cfg.get("freeOnly") is not True or not SLUG.fullmatch(cfg["repo"]):
+    if cfg.get("freeOnly") is not True or cfg["repo"] != "duanfq/duanfq":
         raise PublishError("CNB 暂停：未确认免费模式")
+    info = http("GET", API + "/" + cfg["repo"], cfg["assetToken"])
+    if info.get("visibility_level") != "Private":
+        raise PublishError("CNB 暂停：未确认私有仓库")
     return cfg
 
 

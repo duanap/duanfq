@@ -4,7 +4,7 @@ import os
 import secrets
 import sys
 import subprocess
-import time
+import json
 from unittest.mock import patch
 
 from pathlib import Path
@@ -14,7 +14,9 @@ sys.path.insert(0,str(ROOT/"scripts"))
 import cnb_publish as publish
 from cnb_assets import Assets, worker
 from lifecycle_publish import PRIVATE_INPUT_NAMES, stage_inputs, stage_migration, freeze
-from remote_build import send_tree, receive_tree, MAX_INPUT
+from remote_build import send_tree, MAX_INPUT
+import live_release as live
+from test_portal_ops import local_http
 from record_local_release import clean_head
 
 
@@ -59,10 +61,19 @@ def main():
                 return dict(success=True,sn="probe")
             assert url.endswith("/status/probe")
             return dict(status="success",pipelinesStatus={"probe":dict(status="success",metricCoreHours=0,metricDuration=0)})
-        with patch.object(publish,"http",controller):
-            result = publish.run(lab,lab/"inputs",meta,lab/"result",cfg)
-        assert result==meta and "CNB-automatic" in (lab/"result/blog/sample-cnb/index.html").read_text()
-        publish.confirmed(lab)
+        root=lab/"portal"
+        media=lab/"media"
+        media.mkdir()
+        live.init_root(root)
+        with local_http(root/"current") as front, patch.dict(os.environ, {
+                "PORTAL_CNB_FILE":"synthetic-only", "PORTAL_FRONT_HEALTH":front, "PORTAL_API_HEALTH":front+"/health"
+        }), patch.object(publish,"credentials",return_value=cfg), patch.object(publish,"http",controller):
+            result=live.build_release(lab/"ready",media,root)
+            assert result["contentRevision"]==meta["contentRevision"]
+            assert "CNB-automatic" in (root/"current/blog/sample-cnb/index.html").read_text()
+            with patch.object(publish,"dispatch",side_effect=AssertionError("duplicate dispatch")):
+                assert live.build_release(lab/"ready",media,root)["releaseId"]==result["releaseId"]
+            assert not json.loads((root/".cnb-ledger.json").read_text())["attempts"]
         print("CNB synthetic publish passed",flush=True)
 
 
