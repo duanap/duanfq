@@ -27,6 +27,7 @@
           script: |
             set -eu
             export PATH="$(cat "$(git rev-parse --git-path portal-cnb-node-bin)"):$PATH"
+            python -m pip install --disable-pip-version-check cryptography==46.0.3
             corepack pnpm check:offline
             corepack pnpm build
             corepack pnpm check:package
@@ -95,3 +96,16 @@
         - name: 合成快照加密与产物交付
           timeout: 5m
           script: bash scripts/cnb_job.sh probe
+main:
+  api_trigger_portal:
+    - name: portal-private-build
+      docker:
+        image: python:3.12-bookworm
+      runner:
+        cpus: 2
+        tags: [cnb:arch:amd64]
+      imports: https://cnb.cool/duanfq/portal-secrets/-/blob/main/channel.yml
+      stages:
+        - name: 构建加密公开快照
+          timeout: 5m
+          script: bash scripts/cnb_job.sh production

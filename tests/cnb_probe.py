@@ -5,10 +5,13 @@ import secrets
 import sys
 import subprocess
 import time
+from unittest.mock import patch
+
 from pathlib import Path
 from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
+import cnb_publish as publish
 from cnb_assets import Assets, worker
 from lifecycle_publish import PRIVATE_INPUT_NAMES, stage_inputs, stage_migration, freeze
 from remote_build import send_tree, receive_tree, MAX_INPUT
@@ -18,8 +21,8 @@ from record_local_release import clean_head
 def main():
     commit = clean_head()
     print("pinned", commit, flush=True)
-    assets = Assets(os.environ["CNB_REPO_SLUG"], commit, secrets.token_hex(16),
-                    os.environ["CNB_TOKEN"], secrets.token_hex(32))
+    cfg = dict(repo=os.environ["CNB_REPO_SLUG"], assetToken=os.environ["CNB_TOKEN"],
+               key=secrets.token_hex(32), quotaToken="synthetic", buildToken="synthetic")
     scratch = ROOT / "test-results"
     scratch.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=scratch) as tmp:
@@ -42,21 +45,25 @@ def main():
         stream=io.BytesIO()
         send_tree(stream,lab/"inputs",PRIVATE_INPUT_NAMES,meta,MAX_INPUT)
         assert b"never-share-draft" not in stream.getvalue()
-        os.environ["PORTAL_ISSUED"]=str(int(time.time()))
-        try:
-            print("input upload",flush=True)
-            assets.upload("input",stream.getvalue())
-            print("worker",flush=True)
-            worker(assets)
-            receive_tree(io.BytesIO(assets.download("output")),lab/"result",meta)
-            assert "CNB-automatic" in (lab/"result/blog/sample-cnb/index.html").read_text()
-            print("CNB synthetic publish passed",flush=True)
-        finally:
-            for kind in ("input","output"):
-                try:
-                    assets.delete(kind)
-                except Exception:
-                    print("cleanup failed",kind)
+        # The real API trigger is the enclosing metered job. No nested paid job.
+        def controller(method, url, token, data=None):
+            if url.endswith("/quota"):
+                return {k:{"total":n,"free":n} for k,n in
+                        (("ci_in_sec",576000),("git_in_byte",100<<30),("object_in_byte",100<<30))}
+            if url.endswith("/volume"):
+                return dict(ci_in_sec=10,git_in_byte=1,object_in_byte=1)
+            if url.endswith("/start"):
+                assert data["sha"] == commit and data["event"] == "api_trigger_portal"
+                os.environ.update(data["env"])
+                worker(Assets(cfg["repo"], commit, os.environ["PORTAL_JOB"], cfg["assetToken"], cfg["key"]))
+                return dict(success=True,sn="probe")
+            assert url.endswith("/status/probe")
+            return dict(status="success",pipelinesStatus={"probe":dict(status="success",metricCoreHours=0,metricDuration=0)})
+        with patch.object(publish,"http",controller):
+            result = publish.run(lab,lab/"inputs",meta,lab/"result",cfg)
+        assert result==meta and "CNB-automatic" in (lab/"result/blog/sample-cnb/index.html").read_text()
+        publish.confirmed(lab)
+        print("CNB synthetic publish passed",flush=True)
 
 
 if __name__=="__main__":

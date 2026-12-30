@@ -358,7 +358,26 @@ def _build_release(
         media_receipt = collect_media_references(inputs, server_db=frozen, media_dir=media)
         rendered = temp / "rendered"
         builder = os.environ.get("PORTAL_BUILD_SSH", "").strip()
-        if builder:
+        if "PORTAL_CNB_FILE" in os.environ:
+            if builder or mode != "production" or not activate:
+                raise PublishError("CNB 模式与其他构建方式互斥")
+            from cnb_publish import dispatch
+            active = ops.get_pointer(root, "current")
+            if active and receipt_path(root, active).is_file() and not (root / ".withdraw-pending").exists():
+                old = json.loads(receipt_path(root, active).read_bytes())
+                if (old.get("commit") == commit and old.get("revision") == manifest["contentRevision"]
+                        and old.get("mode") == mode and old.get("media") == media_receipt
+                        and old.get("files") == inventory(root / "releases" / active)):
+                    verify_live(active)
+                    from publish_server_once import watermark
+                    if watermark(database) != watermark(frozen):
+                        raise PublishError("发布内容已变更")
+                    return dict(status="published", releaseId=active, sourceCommit=commit,
+                                previous=ops.get_pointer(root,"previous"),
+                                contentRevision=old["revision"], builtAt=old.get("builtAt", manifest["builtAt"]))
+            manifest = dispatch(root, inputs, manifest, rendered)
+            version = ops.ident(manifest["releaseId"])
+        elif builder:
             from remote_build import request_build
             request_build(builder, inputs, manifest, rendered)
         else:
@@ -371,7 +390,7 @@ def _build_release(
         staged = stage_release(root, rendered, version)
         receipt_hash = save_receipt(root, version, {
             "format": 1, "mode": mode, "version": version, "commit": commit,
-            "revision": manifest["contentRevision"], "media": media_receipt,
+            "revision": manifest["contentRevision"], "media": media_receipt, "builtAt": manifest["builtAt"],
             "files": inventory(staged),
         })
         if activate:
@@ -380,6 +399,9 @@ def _build_release(
                 if watermark(database) != watermark(frozen):
                     raise PublishError("切换期间发布内容已更新")
             pointers = activate_release(root, version, verify=verify_current)
+            if "PORTAL_CNB_FILE" in os.environ:
+                from cnb_publish import confirmed
+                confirmed(root)
             prune_releases(root, keep, protect=(pointers["current"], pointers["previous"]))
         else:
             pointers = {"current": None, "previous": None}

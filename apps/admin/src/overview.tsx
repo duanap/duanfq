@@ -165,6 +165,11 @@ export default function Overview({ request, csrf, onUnauthorized }: Props) {
           <h3>静态发布</h3>
           <section aria-label="静态发布状态">
             <p role="status">{releaseSummary(view.data.release)}</p>
+            {view.data.release.cnb && <p>
+              CNB {view.data.release.cnb.month} · 项目计入及预留 {(view.data.release.cnb.spent / 3600).toFixed(2)} / 20 核时
+              · 组织上次查询可用 {(view.data.release.cnb.left / 3600).toFixed(2)} 核时
+              · 构建 {view.data.release.cnb.sn || "等待编号"}
+            </p>}
             {(view.data.release.releaseId ||
               view.data.release.builtAt ||
               view.data.release.finishedAt) && (

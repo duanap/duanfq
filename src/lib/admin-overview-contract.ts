@@ -4,6 +4,7 @@ export type AdminReleaseState =
   "disabled" | "idle" | "running" | "ready" | "failed";
 
 export interface AdminReleaseStatus {
+  cnb?: { spent: number; left: number; month: string; sn: string };
   enabled: boolean;
   state: AdminReleaseState;
   queued: boolean;

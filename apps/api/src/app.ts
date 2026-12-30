@@ -1,3 +1,4 @@
+import { withdrawalView } from "./withdrawal-view.ts";
 import { siteSettingsRoutes } from "./site-settings-routes.ts";
 import { scheduleRoutes } from "./schedule-routes.ts";
 import { mediaRoutes } from "./media-routes.ts";
@@ -231,6 +232,7 @@ export async function makeApp({
     skipOnError: false,
   });
   app.get("/health", async () => ok({ healthy: true }));
+  withdrawalView(app, store);
   const publicRead = publicContent(store);
   app.get<{ Querystring: Page }>(
     "/api/v1/content",
