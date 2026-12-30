@@ -28,6 +28,7 @@ def http(method, url, token=None, data=None, binary=False):
     if token:
         if not url.startswith(API + "/"):
             raise ValueError("invalid API host")
+        headers["Accept"] = "application/vnd.cnb.api+json"
         headers["Authorization"] = "Bearer " + token
     if data is not None and not binary:
         data = json.dumps(data).encode()
@@ -38,7 +39,7 @@ def http(method, url, token=None, data=None, binary=False):
     except urllib.error.HTTPError as exc:
         if method == "GET" and exc.code == 302 and binary and token:
             return http("GET", exc.headers["Location"], binary=True)
-        raise RuntimeError(f"CNB HTTP {exc.code}") from None
+        raise RuntimeError(f"CNB HTTP {exc.code} {method} api={bool(token)}") from None
     with response:
         raw = response.read(LIMIT + 1)
         if len(raw) > LIMIT:
