@@ -84,7 +84,7 @@ export interface AppOptions {
   log?: boolean;
   localProxy?: boolean;
   localMedia?: Awaited<ReturnType<typeof makeLocalMedia>>;
-  release?: Pick<ReleaseManager, "trigger" | "status" | "retry">;
+  release?: Pick<ReleaseManager, "trigger" | "status" | "retry" | "protectWithdrawal">;
 }
 class RequestError extends Error {
   statusCode: number;
@@ -416,12 +416,14 @@ export async function makeApp({
           `/content/:id/${path}`,
           { schema: { params: idParams, body: idRevision } },
           async (request, reply) => {
-            store[action](
-              request.params.id,
-              request.body.revision,
-              protectedWrite(request),
-              now(),
-            );
+            const admin = protectedWrite(request);
+            const undo = action === "publish" ? undefined : release?.protectWithdrawal?.();
+            try {
+              store[action](request.params.id, request.body.revision, admin, now());
+            } catch (error) {
+              undo?.();
+              throw error;
+            }
             release?.trigger(action);
             return reply.code(204).send();
           },

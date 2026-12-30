@@ -71,6 +71,7 @@ export type ReleaseRunner = (
 
 export interface ReleaseManager {
   readonly enabled: boolean;
+  protectWithdrawal?(): () => void;
   trigger(reason: string): AdminReleaseStatus;
   retry(): AdminReleaseStatus;
   status(): AdminReleaseStatus;
@@ -696,6 +697,17 @@ export function makeReleaseManager(
 
   return {
     enabled: true,
+    protectWithdrawal() {
+      if (!remote) return () => {};
+      try {
+        const fd = openSync(hold, "wx", 0o600);
+        try { fsyncSync(fd); } finally { closeSync(fd); }
+        return () => unlinkSync(hold);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") return () => {};
+        throw new ReleaseError("无法启用旧页面保护，未执行撤回");
+      }
+    },
     trigger,
     retry: () => trigger("retry"),
     status: current,
