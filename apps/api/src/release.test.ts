@@ -384,6 +384,14 @@ test("管理端发布、撤回、删除、站点设置发布、手动重试与�
       payload: { revision: created.revision },
     });
     assert.equal(response.statusCode, 204, response.body);
+    const fallback = await app.inject({
+      url: "/withdrawal-view", headers: { "x-portal-path": "/blog/release-trigger/" },
+    });
+    assert.equal(fallback.statusCode, action === "publish" ? 200 : 404);
+    assert.equal(fallback.headers["cache-control"], "private, no-store");
+    const home = await app.inject({ url: "/withdrawal-view", headers: { "x-portal-path": "/" } });
+    assert.equal(home.statusCode, 200);
+    assert.equal(home.body.includes("触发布局"), action === "publish");
   }
   const site = await app.inject({
     method: "POST",

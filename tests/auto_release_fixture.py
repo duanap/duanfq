@@ -156,6 +156,15 @@ def exercise(lab, database, media, local_http):
             api(path+"/withdraw",data)
             wait("failed")
             assert (target/".withdraw-pending").exists()
+            def protected_page(path):
+                return urlopen(Request(origin+"/withdrawal-view", headers={"x-portal-path":path}))
+            assert b"AutoSecond" not in protected_page("/").read()
+            assert protected_page("/blog/home-design/").status == 200
+            try:
+                protected_page("/blog/auto-check/")
+                raise AssertionError("withdrawn page exposed while offline")
+            except HTTPError as error:
+                assert error.code == 404
             offline.unlink()
             fourth = wait(previous=third)
             assert not (target/".withdraw-pending").exists()

@@ -71,6 +71,7 @@ export type ReleaseRunner = (
 
 export interface ReleaseManager {
   readonly enabled: boolean;
+  protectWithdrawal?(): () => void;
   trigger(reason: string): AdminReleaseStatus;
   retry(): AdminReleaseStatus;
   status(): AdminReleaseStatus;
@@ -104,6 +105,9 @@ export function releaseConfigFromEnv(
   const database = absoluteNoParent(options.database, "PORTAL_DATABASE ");
   const mediaDir = absoluteNoParent(options.mediaDir, "PORTAL_MEDIA ");
   const rawRoot = env.PORTAL_RELEASE_ROOT?.trim() ?? "";
+  if (env.PORTAL_CNB_FILE !== undefined &&
+      (!rawRoot || !isAbsolute(env.PORTAL_CNB_FILE) || env.PORTAL_BUILD_SSH !== undefined))
+    throw new Error("CNB 需独立配置发布根和私有凭据文件，不能同时启用 SSH");
   if (env.PORTAL_BUILD_SSH !== undefined &&
       (!rawRoot || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,100}$/.test(env.PORTAL_BUILD_SSH)))
     throw new Error("独立构建需要有效的 SSH 别名和发布根");
@@ -475,7 +479,8 @@ export function makeReleaseManager(
     };
   }
   const releaseRoot = config.releaseRoot;
-  const remote = Boolean(config.env.PORTAL_BUILD_SSH);
+  const cnb = Boolean(config.env.PORTAL_CNB_FILE);
+  const remote = cnb || Boolean(config.env.PORTAL_BUILD_SSH);
   const hold = join(releaseRoot, ".withdraw-pending");
   let attempts = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -630,7 +635,9 @@ export function makeReleaseManager(
         log?.("error", `静态重建失败：${error}`);
       }
       if (remote && !outcome && pendingReason === null) {
-        const delay = Math.min(300_000, 5000 * 2 ** Math.min(attempts++, 6));
+        const delay = cnb && status.error?.includes("CNB 暂停")
+          ? 1_800_000
+          : Math.min(300_000, (cnb ? 30_000 : 5000) * 2 ** Math.min(attempts++, 6));
         status.queued = true;
         retryTimer = setTimeout(() => trigger("auto-retry"), delay);
         retryTimer.unref();
@@ -648,6 +655,15 @@ export function makeReleaseManager(
   }
 
   function current(): AdminReleaseStatus {
+    if (cnb) {
+      try {
+        const ledger = JSON.parse(readFileSync(join(releaseRoot!, ".cnb-ledger.json"), "utf8"));
+        return { ...status, cnb: {
+          spent: Number(ledger.spent), left: Number(ledger.left),
+          month: String(ledger.month), sn: String(ledger.job?.sn ?? ledger.last ?? ""),
+        }};
+      } catch { /* no confirmed quota yet */ }
+    }
     return { ...status, enabled: true };
   }
 
@@ -670,12 +686,28 @@ export function makeReleaseManager(
       }
       return current();
     }
-    startRun(normalized);
+    if (cnb && !["auto-retry", "retry"].includes(normalized)) {
+      status = { ...status, queued: true, state: "idle", reason: normalized };
+      persist();
+      retryTimer = setTimeout(() => startRun(normalized), 30_000);
+      retryTimer.unref();
+    } else startRun(normalized);
     return current();
   }
 
   return {
     enabled: true,
+    protectWithdrawal() {
+      if (!remote) return () => {};
+      try {
+        const fd = openSync(hold, "wx", 0o600);
+        try { fsyncSync(fd); } finally { closeSync(fd); }
+        return () => unlinkSync(hold);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") return () => {};
+        throw new ReleaseError("无法启用旧页面保护，未执行撤回");
+      }
+    },
     trigger,
     retry: () => trigger("retry"),
     status: current,
