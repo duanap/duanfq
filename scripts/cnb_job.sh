@@ -1,0 +1,16 @@
+#!/bin/bash
+set -eu
+TOOLS="$(mktemp -d)"
+BUNDLE=node-v22.23.4-linux-x64
+curl -fsSL "https://nodejs.org/dist/v22.23.4/$BUNDLE.tar.xz" -o "$TOOLS/$BUNDLE.tar.xz"
+curl -fsSL https://nodejs.org/dist/v22.23.4/SHASUMS256.txt -o "$TOOLS/checksums"
+(cd "$TOOLS" && grep -F "  $BUNDLE.tar.xz" checksums | sha256sum -c)
+tar -xJf "$TOOLS/$BUNDLE.tar.xz" -C "$TOOLS"
+export PATH="$TOOLS/$BUNDLE/bin:$PATH"
+python -m pip install --disable-pip-version-check cryptography==46.0.3
+corepack pnpm install --frozen-lockfile
+if [ "$1" = probe ]; then
+  python -B tests/cnb_probe.py
+else
+  python -B scripts/cnb_assets.py
+fi

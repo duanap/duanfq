@@ -84,3 +84,14 @@
             PORTAL_BLOG_BASELINE_DIST="$PRIOR/dist" python tests/blog-publish-e2e.py
             PORTAL_MOMENTS_BASELINE_DIST="$PRIOR/dist" python tests/moments-publish-e2e.py
             python tests/works-publish-e2e.py
+  api_trigger_portal_probe:
+    - name: synthetic-portal
+      docker:
+        image: python:3.12-bookworm
+      runner:
+        cpus: 2
+        tags: [cnb:arch:amd64]
+      stages:
+        - name: 合成快照加密与产物交付
+          timeout: 5m
+          script: bash scripts/cnb_job.sh probe
