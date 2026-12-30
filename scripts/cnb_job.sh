@@ -8,6 +8,8 @@ curl -fsSL https://nodejs.org/dist/v22.23.4/SHASUMS256.txt -o "$TOOLS/checksums"
 tar -xJf "$TOOLS/$BUNDLE.tar.xz" -C "$TOOLS"
 export PATH="$TOOLS/$BUNDLE/bin:$PATH"
 python -m pip install --disable-pip-version-check cryptography==46.0.3
+git worktree add --detach "$TOOLS/source" "$(git rev-parse HEAD)"
+cd "$TOOLS/source"
 corepack pnpm install --frozen-lockfile
 if [ "$1" = probe ]; then
   python -B tests/cnb_probe.py
