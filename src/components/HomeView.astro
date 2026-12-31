@@ -2,16 +2,30 @@
 import HomeLike from './HomeLike';
 import HomeRows from './HomeRows.astro';
 import { hasManagedSite, managedSite } from '../lib/published-site';
-import { getMoments, momentsSnapshotEnabled } from "../lib/content";
+import { getProjects, getBlogPosts, getRecentChangelogs, getMoments, momentsSnapshotEnabled } from "../lib/content";
 import { liveInteractions, readOnlyComments } from "../lib/live-mode";
 import { icon } from "../lib/icons";
 
+const stats = [["game",getProjects().length,"作品"],["book",getBlogPosts().length,"手记"],["calendar",getRecentChangelogs().length,"版本发布"]] as const;
 const latest = momentsSnapshotEnabled ? getMoments()[0] : undefined;
 const cover = latest?.cover || latest?.photos[0];
 ---
-<section class="hero"><div class="intro"><small id="greeting"></small><h1>Hi, I’m <em>{managedSite.profile.name}</em></h1><p>{managedSite.profile.intro}</p></div><div class="banner glass"><div class="vista"><img class="sprig" data-art="leaves" alt=""><img id="land" alt="草地上蜷睡的小狗"></div><div id="dots"><button aria-label="草地"></button><button aria-label="窗边"></button></div></div></section>
+<section class="hero"><div class="intro"><small id="greeting"></small><h1>Hi, I’m <em>{managedSite.profile.name}</em></h1><p>{managedSite.profile.intro}</p><div class="skills"><button data-go="作品" data-skill="game"><Fragment set:html={icon("game")} />Game Dev</button><button data-go="博客">&lt;/&gt;　开发</button><button data-go="关于">✎　设计</button></div></div><div class="banner glass"><div class="vista"><img class="sprig" data-art="leaves" alt=""><img id="land" alt="草地上仰望天空的三花猫"></div><div id="dots"><button aria-label="草地"></button><button aria-label="窗边"></button></div></div></section>
 <div class="cards">
-<section><h2><button data-go="作品">我的作品</button></h2><div class="glass card" id="projects"><HomeRows kind="projects" /></div></section>
+<section class="workTile"><h2><button data-go="作品">我的作品<sup>{hasManagedSite ? managedSite.home.featuredWorks.filter(slug=>getProjects().some(p=>p.slug===slug)).length : 2}</sup></button></h2><div class="glass card" id="projects"><HomeRows kind="projects" /></div></section>
+<section class="statsTile"><h2>今日一览</h2><div class="glass card statsBox">{stats.map(([key,n,t],i)=><button data-go={["作品","博客","更新日志"][i]}><Fragment set:html={icon(key)}/><b>{n}</b><span>{t}</span></button>)}<svg class="hills" viewBox="0 0 320 55" preserveAspectRatio="none" aria-hidden="true"><path d="M0 18Q48 4 104 31T222 25T320 11V55H0" fill="currentColor" opacity=".15"/><path d="M0 29Q60 50 116 21T220 21T320 7V55H0" fill="currentColor" opacity=".12"/></svg></div></section>
+<section class="calTile"><div class="glass card monthBox"><div><button id="today"></button><button id="earlier" aria-label="上个月">‹</button><button id="later" aria-label="下个月">›</button></div><div id="dates"></div></div></section>
+<section class="clockTile"><button class="glass card weather" aria-label="时钟与天气"><time id="nowClock"></time><span id="nowDate"></span><strong><span class="skyMark">⛅</span> <span class="temp">天气</span></strong><span id="place">选择城市</span></button></section>
+</div>
+<div class="lower">
+<section><h2><button data-go="博客">最近手记</button></h2><div class="glass card" id="blog"><HomeRows kind="blog" /></div></section>
+<section class="quick"><h2>快捷入口</h2><div class="glass card">
+<a href={managedSite.profile.github || "https://github.com"} target="_blank" rel="noopener"><Fragment set:html={icon("git")} />GitHub</a>
+<button data-go="更新日志"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="2" y="14" width="5" height="8" rx="1.5"/><rect x="9" y="8" width="5" height="14" rx="1.5"/><rect x="16" y="2" width="5" height="20" rx="1.5"/></svg>项目路线</button>
+<button data-go="好站"><Fragment set:html={icon("book")} />资源收藏</button>
+<button data-go="动态"><Fragment set:html={icon("people")} />朋友圈</button>
+</div></section></div>
+<div class="moreTiles">
 {(!hasManagedSite || managedSite.home.recentMoments) && (momentsSnapshotEnabled || liveInteractions || readOnlyComments ? <section class="extra"><h2><button data-go="动态">最新朋友圈</button></h2><div class="glass card moment">
   {latest ? <>
     <button data-go={"moment-open:" + latest.id} class="post"><img data-art="leaf" alt=""><span>duanfq{"　"}<small>{latest.date}</small><br>{latest.text}</span></button>
@@ -20,7 +34,6 @@ const cover = latest?.cover || latest?.photos[0];
   </> : <p>暂时没有已发布动态。</p>}
 </div></section> : <section class="extra"><h2><button data-go="动态">最新朋友圈</button></h2><div class="glass card moment"><button data-go="动态" class="post"><img data-art="leaf"><span>duanfq{"　"}<small>2 小时前</small><br>给主页换了一片草地，小狗也有了晒太阳的地方。</span></button><button class="snapshot" data-go="窗边"><img data-art="scene0" alt="窗边的阳光"></button><HomeLike client:visible /></div></section>)}
 {(!hasManagedSite || managedSite.anniversary.showOnHome) && <section class="extra anniversary"><div class="glass card"><button data-go="纪念日">{managedSite.anniversary.name}<strong><i id="days"></i> 天</strong><img data-art={managedSite.anniversary.figure} alt=""></button></div></section>}
-<section><h2><button data-go="博客">最近博客</button></h2><div class="glass card" id="blog"><HomeRows kind="blog" /></div></section>
 <section><h2><button data-go="更新日志">更新日志</button></h2><div class="glass card" id="updates"><HomeRows kind="updates" /></div></section>
 <section class="extra cloud"><div class="glass card" id="tags"><HomeRows kind="tags" /></div></section>
 </div>
