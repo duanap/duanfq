@@ -32,7 +32,7 @@ const cover = latest?.cover || latest?.photos[0];
     {cover && <button class="snapshot" data-go={"moment-photo:" + latest.id}><img data-art={cover} alt={latest.title}></button>}
     {liveInteractions && <button id="like" data-action={"love:" + latest.id} aria-label="读取点赞" aria-pressed="false"><Fragment set:html={icon("heart")} /></button>}
   </> : <p>暂时没有已发布动态。</p>}
-</div></section> : <section class="extra"><h2><button data-go="动态">最新朋友圈</button></h2><div class="glass card moment"><button data-go="动态" class="post"><img data-art="leaf"><span>duanfq{"　"}<small>2 小时前</small><br>给主页换了一片草地，小狗也有了晒太阳的地方。</span></button><button class="snapshot" data-go="窗边"><img data-art="scene0" alt="窗边的阳光"></button><HomeLike client:visible /></div></section>)}
+</div></section> : <section class="extra"><h2><button data-go="动态">最新朋友圈</button></h2><div class="glass card moment"><button data-go="动态" class="post"><img data-art="leaf"><span>duanfq{"　"}<small>2 小时前</small><br>给主页换了一片草地，小狗也有了晒太阳的地方。</span></button><button class="snapshot" data-go="窗边"><img data-art="scene0" alt="窗边的阳光"></button><HomeLike client:load /></div></section>)}
 {(!hasManagedSite || managedSite.anniversary.showOnHome) && <section class="extra anniversary"><div class="glass card"><button data-go="纪念日">{managedSite.anniversary.name}<strong><i id="days"></i> 天</strong><img data-art={managedSite.anniversary.figure} alt=""></button></div></section>}
 <section><h2><button data-go="更新日志">更新日志</button></h2><div class="glass card" id="updates"><HomeRows kind="updates" /></div></section>
 <section class="extra cloud"><div class="glass card" id="tags"><HomeRows kind="tags" /></div></section>
