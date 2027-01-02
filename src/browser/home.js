@@ -16,8 +16,11 @@ function refresh(){
  $('#theme').innerHTML=icon(dark?'moon':'sun')
  $('#theme').ariaLabel=dark?'切换浅色模式':'切换深色模式'
  all('[data-art]').forEach(a=>{if(!mobile.matches||!a.closest('.extra'))a.src=art(a.dataset.art)})
- $('#land').src=art(slide?managedSite.home.alternate:mobile.matches?managedSite.home.mobile:managedSite.home.desktop)
- $('#land').alt=slide?'窗边书桌上的三花猫':'草地上蜷睡的小狗'
+ const cover = mobile.matches ? managedSite.home.mobile : managedSite.home.desktop
+ const meadow = !slide && ['pet-wide','pet-narrow'].includes(cover)
+ $('#land').src=art(slide?managedSite.home.alternate:meadow?(mobile.matches?'meadow-mobile':'meadow'):cover)
+ $('#land').classList.toggle('meadow',meadow)
+ $('#land').alt=slide?'窗边书桌上的三花猫':'草地上仰望天空的三花猫'
  all('#dots button').forEach((a,i)=>{a.classList.toggle('on',i===slide);a.setAttribute('aria-pressed',i===slide)})
 }
 $('#theme').onclick=()=>{
@@ -43,7 +46,11 @@ audio.preload='none'
 function select(k,start=true){
  if(!songs.length)return
  song=((k%songs.length)+songs.length)%songs.length
- const track=musicTracks[song];audio.src=track.src;$('#track b').textContent=track.title
+ const track=musicTracks[song];
+ const favorite=$('#collectTrack')
+ favorite.ariaPressed=String(get('fav:'+track.src)==='true')
+ favorite.onclick=()=>{favorite.ariaPressed=String(favorite.ariaPressed!=='true');save('fav:'+track.src,favorite.ariaPressed)}
+ audio.src=track.src;$('#track b').textContent=track.title
  if(hasManagedSite){$('#track small').textContent=track.author||managedSite.shortName;$('.player>img').src=art(track.cover||'ocean')}
  seek.value=0;seek.style.setProperty('--value','0%');if(start)startSong()
 }
@@ -62,5 +69,7 @@ buttons[4].onclick=()=>{audio.loop=!audio.loop;buttons[4].ariaPressed=audio.loop
 select(0,false)
 }
 
+import { setupDashboard } from './dashboard'
+setupDashboard()
 bindOptics(mobile);
 export { art, mobile, like, dlg, page, active, songs, audio, song };

@@ -1,4 +1,4 @@
-"""Compare every V1.4 page with the actual static build, without pixel tolerances."""
+"""V1.4 inner pages use exact pixel matching; V1.6 home is checked against the new design geometry."""
 import json
 import os
 import subprocess
@@ -127,6 +127,15 @@ def capture(browser, files, path, theme, viewport, old):
             return {scrollWidth: document.documentElement.scrollWidth, innerWidth,
                     bounds:[r.x,r.y,r.width,r.height],font:s.fontFamily,over};
         }""", CASES[path])
+        if not path and not old:
+            metrics["dashboard"] = page.evaluate("""() => {
+              const rect = selector => {
+                const r = document.querySelector(selector).getBoundingClientRect()
+                return [r.x,r.y,r.width,r.height]
+              }
+              return {hero:rect('.banner'),works:rect('#projects'),notes:rect('#blog'),
+                      player:rect('.player'),nav:rect('nav'),art:document.querySelector('#land').src}
+            }""")
         full = Image.open(BytesIO(page.screenshot(full_page=True, animations="disabled"))).convert("RGB")
         top = Image.open(BytesIO(page.screenshot(animations="disabled"))).convert("RGB")
         return (full, top), metrics, errors
@@ -172,6 +181,19 @@ def compare(browser, baseline, current, stage_one=False):
                     good = not old_errors and not errors and actual["scrollWidth"] <= width
                     report = {"source": histories, "candidate": actual,
                               "sourceErrors": old_errors, "candidateErrors": errors}
+                    redesigned = not path and not stage_one
+                    if redesigned:
+                        board = actual["dashboard"]
+                        expected = ("meadow-mobile" if width==390 else "meadow") + ".webp"
+                        assert board["art"].endswith("/"+theme+"/"+expected), board
+                        for name in ("hero","works","notes","player","nav"):
+                            x,y,w,h=board[name]
+                            assert min(w,h)>0 and x>=-1 and x+w<=width+1 and y>=0 and y+h<=height+1, board
+                        assert board["hero"][1]+board["hero"][3] < board["works"][1]
+                        assert board["works"][1]+board["works"][3] < board["notes"][1]
+                        if width==390:
+                            assert board["player"][1]+board["player"][3] < board["nav"][1]
+                        report["comparison"]="V1.6 layout; historical V1.4 delta retained"
                     pixel_reference = before
                     if detail_control is not None and (width, height, path) == (390, 844, "works/polytour"):
                         pixel_reference, width_evidence, control_errors = capture(browser, detail_control, path, theme, v, True)
@@ -193,7 +215,8 @@ def compare(browser, baseline, current, stage_one=False):
                             a.save(folder / f"{scope}-width-control.png")
                         delta = ImageChops.difference(a, b) if a.size == b.size else None
                         if delta is None or delta.getbbox():
-                            good = False
+                            if not redesigned:
+                                good = False
                             if delta is not None:
                                 delta.save(folder / f"{scope}-diff.png")
                     if not good:
@@ -205,7 +228,7 @@ def compare(browser, baseline, current, stage_one=False):
                     print(key, "FAIL", str(exc), flush=True)
     if failures:
         raise SystemExit("视觉回归失败：" + ", ".join(failures))
-    print("所运行的全页与首屏像素完全相同")
+    print("所选页面通过：V1.6 首页布局检查，V1.4 内页首屏和整页零像素容差")
 
 
 if __name__ == "__main__":

@@ -59,6 +59,7 @@
             python -m pip install --requirement tests/requirements.txt
             python -m playwright install --with-deps chromium
             corepack pnpm test:e2e
+            python tests/meadow-e2e.py
             corepack pnpm test:visual
             python tests/admin-e2e.py
             python tests/works-admin-e2e.py
@@ -73,7 +74,7 @@
             PUBLIC_PORTAL_INTERACTIONS=1 node node_modules/astro/bin/astro.mjs build --outDir test-results/live-dist
             python tests/live-interactions-e2e.py
             python tests/live-interactions-e2e.py --published-home
-            REF=f36401eb222cb701d8548ee62650443f2d2fe400
+            REF=944eb19d714ce77c76f0ee458b974e7bac08f4c9
             git cat-file -e "$REF^{commit}" || git fetch --no-tags --depth=1 origin "$REF"
             PRIOR="$(mktemp -d)/prior"
             git worktree add --detach "$PRIOR" "$REF"
