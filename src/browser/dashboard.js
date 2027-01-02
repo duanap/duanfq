@@ -54,8 +54,8 @@ export function setupDashboard() {
     $('#place').textContent=place
   }
   all('.weather,.prefs').forEach(el=>el.onclick=()=>{document.body.append(prefs);prefs.showModal()})
-  $('#switchSkin').onclick=()=>$('#theme').click()
-  $('#donePrefs').onclick=()=>prefs.close()
+  prefs.querySelector('#switchSkin').onclick=()=>$('#theme').click()
+  prefs.querySelector('#donePrefs').onclick=()=>prefs.close()
   select.onchange=()=>{save('city',select.value);weather()}
   weather()
 }
