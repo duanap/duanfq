@@ -30,7 +30,7 @@ export function setupDashboard() {
   const prefs=document.createElement('dialog')
   prefs.className='preferences'
   prefs.innerHTML='<h3>显示设置</h3><button id="switchSkin">切换浅色 / 深色</button><label>天气城市<select><option value="">关闭天气</option></select></label><p>选择后连接 <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a> 获取该城市气温，不读取设备定位。</p><button id="donePrefs">完成</button>'
-  document.body.append(prefs)
+  prefs.addEventListener('close',()=>{if(!prefs.open)prefs.remove()})
   const select=prefs.querySelector('select')
   for(const city of Object.keys(cities))select.add(new Option(city,city))
   select.value=get('city')||''
@@ -53,7 +53,7 @@ export function setupDashboard() {
     all('.skyMark').forEach(el=>el.textContent=mark)
     $('#place').textContent=place
   }
-  all('.weather,.prefs').forEach(el=>el.onclick=()=>prefs.showModal())
+  all('.weather,.prefs').forEach(el=>el.onclick=()=>{document.body.append(prefs);prefs.showModal()})
   $('#switchSkin').onclick=()=>$('#theme').click()
   $('#donePrefs').onclick=()=>prefs.close()
   select.onchange=()=>{save('city',select.value);weather()}
